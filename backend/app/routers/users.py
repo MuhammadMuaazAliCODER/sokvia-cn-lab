@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Query
 
 from app.dependencies import CurrentUser, Db
-from app.schemas import CursorPage, DiscoveryUserOut, UserOut
+from app.schemas import CursorPage, DiscoveryUserOut, UpdateProfileIn, UserOut
 from app.tcp_server import tcp_server
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -12,6 +12,18 @@ async def me(user: CurrentUser) -> UserOut:
     from app.routers.auth import public_user
 
     return public_user(user, user["_id"] in tcp_server.online_user_ids)
+
+
+@router.patch("/me", response_model=UserOut)
+async def update_me(body: UpdateProfileIn, user: CurrentUser, db: Db) -> UserOut:
+    from app.routers.auth import public_user
+
+    await db.users.update_one(
+        {"_id": user["_id"]},
+        {"$set": {"display_name": body.display_name}},
+    )
+    updated = {**user, "display_name": body.display_name}
+    return public_user(updated, user["_id"] in tcp_server.online_user_ids)
 
 
 @router.get("/search", response_model=CursorPage)

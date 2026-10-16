@@ -1,4 +1,4 @@
-import { Bell, ContactRound, LogOut, MessageCircle, Phone, Settings, Sparkles, UsersRound } from 'lucide-react';
+import { Bell, ContactRound, LogOut, MessageCircle, Phone, Settings, UserRound, UsersRound } from 'lucide-react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { Brand } from '../../components/common/brand';
 import { Button } from '../../components/ui/button';
@@ -13,6 +13,13 @@ const nav = [
   { to: '/app/groups', label: 'Groups', icon: UsersRound },
   { to: '/app/calls', label: 'Calls', icon: Phone },
   { to: '/app/contacts', label: 'Contacts', icon: ContactRound },
+];
+const mobileNav = [
+  { to: '/app', label: 'Chats', icon: MessageCircle, end: true },
+  { to: '/app/contacts', label: 'Contacts', icon: ContactRound },
+  { to: '/app/calls', label: 'Calls', icon: Phone },
+  { to: '/app/groups', label: 'Groups', icon: UsersRound },
+  { to: '/app/profile', label: 'You', icon: UserRound },
 ];
 
 export function ChatLayout() {
@@ -62,8 +69,8 @@ export function ChatLayout() {
             <button onClick={logout} aria-label="Log out" className="grid size-10 place-items-center rounded-2xl text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]">
               <LogOut className="size-[18px]" />
             </button>
-            <NavLink to="/app/profile" aria-label="Profile" title={user.displayName} className="relative mt-1 grid size-11 place-items-center rounded-[17px] bg-[var(--violet)] text-xs font-bold text-white ring-2 ring-[var(--border)]">
-              {initials(user.displayName)}
+            <NavLink to="/app/profile" aria-label="Profile" title={user.displayName} className="relative mt-1 grid size-11 place-items-center overflow-hidden rounded-[17px] bg-[var(--violet)] text-xs font-bold text-white ring-2 ring-[var(--border)]">
+              {user.avatarUrl?<img src={user.avatarUrl} alt="" className="size-full object-cover"/>:initials(user.displayName)}
               <span className={cn('absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-[var(--rail)]', connection === 'connected' ? 'bg-[var(--brand)]' : 'bg-amber-400')} />
             </NavLink>
           </div>
@@ -78,27 +85,14 @@ export function ChatLayout() {
           </header>
           <Outlet />
           <nav className="absolute inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_95%,transparent)] backdrop-blur md:hidden" aria-label="Mobile navigation">
-            {nav.map(({ to, label, icon: Icon, end }) => (
+            {mobileNav.map(({ to, label, icon: Icon, end }) => (
               <NavLink key={to} to={to} end={end} className={({ isActive }) => cn('grid min-w-16 place-items-center gap-1 text-[10px] muted', isActive && 'text-[var(--brand)]')}>
                 <Icon className="size-5" /><span>{label}</span>
               </NavLink>
             ))}
-            <button onClick={logout} className="grid min-w-16 place-items-center gap-1 text-[10px] text-[var(--danger)]"><LogOut className="size-5" />Logout</button>
           </nav>
         </div>
       </div>
     </div>
-  );
-}
-
-export function PlaceholderPage({ title, detail }: { title: string; detail: string }) {
-  return (
-    <main className="grid h-[calc(100dvh-8rem)] place-items-center p-6 md:h-full">
-      <div className="max-w-md text-center">
-        <span className="mx-auto grid size-14 place-items-center rounded-2xl surface-2"><Sparkles className="size-6 text-[var(--brand)]" /></span>
-        <h1 className="mt-5 text-2xl font-bold">{title}</h1>
-        <p className="mt-2 text-sm leading-6 muted">{detail}</p>
-      </div>
-    </main>
   );
 }

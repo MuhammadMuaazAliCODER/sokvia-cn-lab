@@ -27,6 +27,18 @@ class UserOut(ApiModel):
     email_verified: bool = False
 
 
+class UpdateProfileIn(ApiModel):
+    display_name: str = Field(min_length=2, max_length=60)
+
+    @field_validator("display_name")
+    @classmethod
+    def clean_display_name(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 2:
+            raise ValueError("Display name must contain at least two characters")
+        return cleaned
+
+
 class DiscoveryUserOut(ApiModel):
     id: str
     username: str

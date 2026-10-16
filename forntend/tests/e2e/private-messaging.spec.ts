@@ -52,6 +52,18 @@ test('two verified users exchange persistent private messages without duplicates
     expect(composerBox!.y + composerBox!.height).toBeLessThanOrEqual(viewport!.height);
     expect(logoutBox!.y + logoutBox!.height).toBeLessThanOrEqual(viewport!.height);
 
+    await pageA.setViewportSize({ width: 360, height: 700 });
+    const mobileNavigation = pageA.getByRole('navigation', { name: 'Mobile navigation' });
+    await expect(mobileNavigation).toBeVisible();
+    await expect(composer).toBeVisible();
+    const mobileComposerSurface = composer.locator('..').locator('..');
+    const mobileComposerBox = await mobileComposerSurface.boundingBox();
+    const mobileNavigationBox = await mobileNavigation.boundingBox();
+    expect(mobileComposerBox).not.toBeNull();
+    expect(mobileNavigationBox).not.toBeNull();
+    expect(mobileNavigationBox!.y - (mobileComposerBox!.y + mobileComposerBox!.height)).toBeLessThan(12);
+    await pageA.setViewportSize({ width: 1280, height: 720 });
+
     await expect(pageB.getByRole('button', { name: /E2E User A/ })).toBeVisible({ timeout: 10_000 });
     await pageB.getByRole('button', { name: /E2E User A/ }).click();
 

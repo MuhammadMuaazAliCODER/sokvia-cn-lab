@@ -217,6 +217,6 @@ async def reset_password(body: ResetPasswordIn, db: Db) -> None:
 
 
 @router.post("/ws-ticket", response_model=WsTicketOut)
-async def websocket_ticket(user: CurrentUser) -> WsTicketOut:
+async def websocket_ticket(user: CurrentUser, db: Db) -> WsTicketOut:
     from app.realtime import hub
-    return WsTicketOut(ticket=await hub.issue_ticket(user["_id"], user["role"]))
+    return WsTicketOut(ticket=await hub.issue_ticket(db, user["_id"], user["role"]))

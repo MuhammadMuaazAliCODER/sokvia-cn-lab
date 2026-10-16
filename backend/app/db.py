@@ -13,7 +13,7 @@ from app.core.config import settings
 COLLECTIONS = (
     "users", "sessions", "conversations", "conversation_members", "messages",
     "message_receipts", "attachments", "calls", "email_otps", "reports",
-    "admin_audit_logs", "system_events", "system_settings",
+    "admin_audit_logs", "system_events", "system_settings", "ws_tickets",
 )
 
 
@@ -96,6 +96,11 @@ class MongoManager:
             IndexModel([("user_id", ASCENDING), ("purpose", ASCENDING), ("active", ASCENDING)], name="otp_lookup"),
             IndexModel([("expires_at", ASCENDING)], expireAfterSeconds=0, name="ttl_email_otps"),
         ])
+        await db.ws_tickets.create_index(
+            [("expires_at", ASCENDING)],
+            expireAfterSeconds=0,
+            name="ttl_ws_tickets",
+        )
         await db.reports.create_index([("status", ASCENDING), ("created_at", DESCENDING)], name="reports_queue")
         await db.admin_audit_logs.create_index([("created_at", DESCENDING), ("actor_id", ASCENDING)], name="audit_search")
         await db.system_events.create_index([("created_at", DESCENDING), ("type", ASCENDING)], name="events_search")

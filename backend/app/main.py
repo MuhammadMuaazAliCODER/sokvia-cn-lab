@@ -117,9 +117,10 @@ async def read_tcp_frame(reader: asyncio.StreamReader) -> dict[str, Any]:
     return value
 
 
+@app.websocket("/api/v1/ws")
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket, ticket: str = "") -> None:
-    ticket_data = await hub.consume_ticket(ticket)
+    ticket_data = await hub.consume_ticket(websocket.app.state.database, ticket)
     if not ticket_data:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid or expired ticket")
         return

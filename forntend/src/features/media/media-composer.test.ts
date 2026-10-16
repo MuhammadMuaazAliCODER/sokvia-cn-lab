@@ -1,5 +1,9 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createElement, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { MAX_MEDIA_BYTES, validateFiles } from './media-composer';
+import { websocketManager } from '../../services/websocket-manager';
+import { MAX_MEDIA_BYTES, MediaQueue, type PendingMedia, validateFiles } from './media-composer';
 
 describe('media attachment validation', () => {
   it('accepts supported files and gives them transfer ids', () => {
@@ -19,5 +23,20 @@ describe('media attachment validation', () => {
     expect(result.accepted).toHaveLength(0);
     expect(result.errors.join(' ')).toContain('unsupported file type');
     expect(result.errors.join(' ')).toContain('maximum size');
+  });
+
+  it('removes an attachment from the queue after the server confirms it', async () => {
+    const upload = vi.spyOn(websocketManager, 'uploadFile').mockResolvedValue({} as never);
+    const file = new File(['hello'], 'hello.txt', { type: 'text/plain' });
+    const initial: PendingMedia[] = [{ id: 'transfer-id', file, status: 'pending', progress: 0 }];
+    function Harness() {
+      const [items, setItems] = useState(initial);
+      return items.length ? createElement(MediaQueue, { conversationId: 'conversation', items, onChange: setItems }) : createElement('p', null, 'Queue cleared');
+    }
+    render(createElement(Harness));
+    await userEvent.click(screen.getByRole('button', { name: /send files/i }));
+    await waitFor(() => expect(screen.getByText('Queue cleared')).toBeInTheDocument());
+    expect(upload).toHaveBeenCalledWith('conversation', file, expect.objectContaining({ transferId: 'transfer-id' }));
+    upload.mockRestore();
   });
 });

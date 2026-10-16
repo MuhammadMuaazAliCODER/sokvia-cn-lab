@@ -28,16 +28,57 @@ def public_attachment(item: dict) -> dict:
 
 
 @router.post("", status_code=201)
-async def upload_media(user: CurrentUser, db: Db, file: Annotated[UploadFile, File()], category: str = "chat") -> dict:
+async def upload_media(request: Request, user: CurrentUser, db: Db, file: Annotated[UploadFile, File()], category: str = "chat") -> dict:
     if category not in {"profile", "group"}:
         raise HTTPException(status_code=400, detail="Chat media must use the socket transfer protocol")
+    if category == "profile" and not (file.content_type or "").startswith("image/"):
+        raise HTTPException(status_code=400, detail="Profile pictures must be image files")
     try:
         metadata = await media_service.upload(file.file, file.filename or "upload", file.content_type or "application/octet-stream", user["_id"], category)
     except MediaValidationError as exc: raise HTTPException(status_code=400, detail=str(exc)) from exc
     except MediaConfigurationError as exc: raise HTTPException(status_code=503, detail="Media storage is unavailable") from exc
     attachment = {"_id": str(uuid4()), "owner_id": user["_id"], "category": category, "created_at": datetime.now(UTC), "status": "ready", **metadata}
     await db.attachments.insert_one(attachment)
-    return {"id": attachment["_id"], "status": "ready", "bytes": attachment["bytes"], "contentType": attachment["content_type"], "originalName": attachment["original_name"]}
+    avatar_url = None
+    if category == "profile":
+        avatar_url = str(request.url_for("profile_avatar", attachment_id=attachment["_id"]))
+        await db.users.update_one(
+            {"_id": user["_id"]},
+            {"$set": {"avatar_url": avatar_url, "avatar_attachment_id": attachment["_id"]}},
+        )
+    return {"id": attachment["_id"], "status": "ready", "bytes": attachment["bytes"], "contentType": attachment["content_type"], "originalName": attachment["original_name"], "url": avatar_url}
+
+
+@router.get("/{attachment_id}/avatar", name="profile_avatar")
+async def profile_avatar(attachment_id: str, db: Db) -> StreamingResponse:
+    """Stream an explicitly public profile avatar while keeping Cloudinary credentials private."""
+    attachment = await db.attachments.find_one(
+        {"_id": attachment_id, "category": "profile", "status": "ready"}
+    )
+    if not attachment:
+        raise HTTPException(status_code=404, detail="Avatar not found")
+    try:
+        upstream_url = media_service.signed_delivery_url(attachment["public_id"], attachment["resource_type"])
+        upstream = await asyncio.to_thread(
+            urlopen,
+            UrlRequest(upstream_url, headers={"User-Agent": "Sokvia-Avatar-Proxy/1.0"}),
+            timeout=settings.cloudinary_upload_timeout_seconds,
+        )
+    except (MediaConfigurationError, HTTPError, URLError, TimeoutError) as exc:
+        raise HTTPException(status_code=503, detail="Avatar is temporarily unavailable") from exc
+
+    def content():
+        try:
+            while chunk := upstream.read(settings.media_chunk_bytes):
+                yield chunk
+        finally:
+            upstream.close()
+
+    return StreamingResponse(
+        content(),
+        media_type=attachment["content_type"],
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 async def authorized_attachment(attachment_id: str, user_id: str, db: Db) -> dict:

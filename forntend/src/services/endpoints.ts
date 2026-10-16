@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { AdminOverview, Attachment, CallConfig, Conversation, CursorPage, DiscoverableUser, LoginInput, Message, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
+import type { AdminOverview, Attachment, CallConfig, CallRecord, Conversation, CursorPage, DiscoverableUser, LoginInput, Message, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
 
 export const authService = {
   login: (input: LoginInput) => api.post<SessionResponse>('/auth/login', input).then((r) => r.data),
@@ -23,13 +23,20 @@ export const chatService = {
 export const mediaService = {
   access: (id: string) => api.get<{ url: string; expiresIn: number }>(`/media/${id}/access`).then((r) => r.data),
   gallery: (conversationId: string, cursor?: string) => api.get<CursorPage<Attachment>>(`/media/conversation/${conversationId}`, { params: { cursor } }).then((r) => r.data),
+  uploadProfile: (file: File) => {
+    const body = new FormData();
+    body.append('file', file);
+    return api.post<{ id: string; url: string }>('/media', body, { params: { category: 'profile' } }).then((r) => r.data);
+  },
 };
 
 export const userService = {
   me: () => api.get<User>('/users/me').then((r) => r.data),
   search: (query: string, cursor?: string) => api.get<CursorPage<DiscoverableUser>>('/users/search', { params: { q: query, cursor } }).then((r) => r.data),
+  updateProfile: (displayName: string) => api.patch<User>('/users/me', { displayName }).then((r) => r.data),
 };
 export const callService = {
   config: () => api.get<CallConfig>('/calls/config').then((response) => response.data),
+  history: () => api.get<CursorPage<CallRecord>>('/calls').then((response) => response.data),
 };
 export const adminService = { overview: () => api.get<AdminOverview>('/admin/overview').then((r) => r.data) };

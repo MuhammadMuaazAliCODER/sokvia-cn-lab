@@ -11,3 +11,5 @@ backups/
 media/
 tmp/
 *.log
+.vercel
+.env*

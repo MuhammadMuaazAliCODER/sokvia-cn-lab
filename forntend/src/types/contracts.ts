@@ -94,6 +94,19 @@ export interface CallConfig {
   iceServers: IceServerConfig[];
   ringTimeoutSeconds: number;
 }
+export interface CallRecord {
+  id: string;
+  conversationId: string;
+  peerId: string;
+  peerName: string;
+  peerAvatarUrl?: string;
+  kind: CallKind;
+  direction: 'incoming' | 'outgoing';
+  outcome: string;
+  startedAt: string;
+  answeredAt?: string;
+  endedAt?: string;
+}
 export interface IncomingCallPayload {
   callId: string;
   conversationId: string;

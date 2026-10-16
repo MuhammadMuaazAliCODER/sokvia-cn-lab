@@ -1,0 +1,96 @@
+export type UserRole = 'user' | 'moderator' | 'admin';
+export type AccountStatus = 'active' | 'suspended';
+export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'offline' | 'error';
+
+export interface User {
+  id: string;
+  username: string;
+  displayName: string;
+  email: string;
+  role: UserRole;
+  status: AccountStatus;
+  avatarUrl?: string;
+  online?: boolean;
+  lastSeen?: string;
+}
+
+export interface DiscoverableUser {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarUrl?: string;
+  online: boolean;
+  lastSeen?: string;
+}
+
+export interface SessionResponse { accessToken: string; user: User }
+export interface LoginInput { identifier: string; password: string }
+export interface RegisterInput { displayName: string; username: string; email: string; password: string }
+export interface VerificationPending { verificationId: string; emailHint: string; expiresAt: string; resendAt: string }
+export interface ResetAuthorization { resetToken: string; expiresAt: string }
+
+export interface Conversation {
+  id: string;
+  kind: 'direct' | 'group';
+  title: string;
+  avatarUrl?: string;
+  lastMessage?: string;
+  lastMessageAt?: string;
+  unreadCount: number;
+  online?: boolean;
+  participantId?: string;
+}
+
+export type MessageStatus = 'pending' | 'sending' | 'sent' | 'delivered' | 'read' | 'failed';
+export interface Attachment {
+  id: string;
+  originalName: string;
+  contentType: string;
+  bytes: number;
+  resourceType: 'image' | 'video' | 'raw';
+  width?: number;
+  height?: number;
+  duration?: number;
+  status: 'ready' | 'failed';
+}
+export interface Message {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  clientId: string;
+  body: string;
+  createdAt: string;
+  editedAt?: string;
+  replyToId?: string;
+  status: MessageStatus;
+  attachments?: Attachment[];
+}
+
+export interface MessageReceipt {
+  messageId: string;
+  conversationId: string;
+  userId: string;
+  status: 'delivered' | 'read';
+  timestamp: string;
+}
+
+export interface CursorPage<T> { items: T[]; nextCursor?: string }
+export interface WsEnvelope<T = unknown> {
+  id: string;
+  type: string;
+  timestamp: string;
+  correlationId?: string;
+  payload: T;
+}
+
+export interface AdminOverview {
+  totalMembers: number;
+  onlineMembers: number;
+  activeConnections: number;
+  activeConversations: number;
+  groups: number;
+  messagesToday: number;
+  mediaUploads: number;
+  activeCalls: number;
+  activity: Array<{ time: string; messages: number; connections: number }>;
+}

@@ -1,0 +1,43 @@
+# ── Environment / secrets ─────────────────────────────
+.env
+.env.*
+!.env.example
+*.local
+
+# ── Python ────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.db
+*.sqlite
+*.sqlite3
+/backend/backups/
+/backend/media/
+/backend/tmp/
+
+# ── Node / Frontend ───────────────────────────────────
+node_modules/
+dist/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# ── Playwright / test output ──────────────────────────
+playwright-report/
+test-results/
+
+# ── Logs ──────────────────────────────────────────────
+*.log
+npm-debug.log*
+
+# ── OS / editor ───────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

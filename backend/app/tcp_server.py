@@ -1,0 +1,870 @@
+"""Sokvia's native, threaded TCP messaging server.
+
+Every frame is a four-byte unsigned big-endian length followed by UTF-8 JSON,
+or an SKFC binary chunk packet for an active authenticated media transfer.
+Browser clients never connect to this port directly. FastAPI's WebSocket
+gateway creates one authenticated TCP connection for each browser WebSocket.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import socket
+import struct
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import jwt
+from cloudinary.exceptions import Error as CloudinaryError
+from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError, PyMongoError
+from pymongo.server_api import ServerApi
+
+from app.core.config import settings
+from app.core.security import decode_access_token
+from app.services.media import (
+    ALLOWED_TYPES,
+    MediaConfigurationError,
+    MediaValidationError,
+    media_service,
+    safe_filename,
+)
+
+FILE_CHUNK_MAGIC = b"SKFC"
+FILE_CHUNK_HEADER_BYTES = 44
+MAX_FRAME = max(1024 * 1024, settings.media_chunk_bytes + FILE_CHUNK_HEADER_BYTES)
+
+
+def receive_exact(sock: socket.socket, length: int) -> bytes:
+    chunks = bytearray()
+    while len(chunks) < length:
+        chunk = sock.recv(length - len(chunks))
+        if not chunk:
+            raise ConnectionError("Connection closed")
+        chunks.extend(chunk)
+    return bytes(chunks)
+
+
+def receive_packet(sock: socket.socket) -> dict[str, Any]:
+    length = struct.unpack("!I", receive_exact(sock, 4))[0]
+    if length <= 0 or length > MAX_FRAME:
+        raise ValueError("Invalid frame length")
+    raw = receive_exact(sock, length)
+    if raw.startswith(FILE_CHUNK_MAGIC):
+        if len(raw) <= FILE_CHUNK_HEADER_BYTES:
+            raise ValueError("Invalid binary chunk")
+        return {
+            "type": "file.chunk", "transferId": raw[4:40].decode("ascii"),
+            "sequence": struct.unpack("!I", raw[40:44])[0], "data": raw[44:],
+        }
+    value = json.loads(raw.decode("utf-8"))
+    if not isinstance(value, dict):
+        raise TypeError("Frame must contain a JSON object")
+    return value
+
+
+def receive_frame(sock: socket.socket) -> dict[str, Any]:
+    value = receive_packet(sock)
+    if value.get("type") == "file.chunk" and "data" in value:
+        raise TypeError("Expected a JSON frame")
+    return value
+
+
+def encode_file_chunk(transfer_id: str, sequence: int, data: bytes) -> bytes:
+    encoded_id = transfer_id.encode("ascii")
+    if len(encoded_id) != 36 or not data or len(data) > settings.media_chunk_bytes:
+        raise ValueError("Invalid file chunk")
+    return FILE_CHUNK_MAGIC + encoded_id + struct.pack("!I", sequence) + data
+
+
+def send_frame(sock: socket.socket, payload: dict[str, Any]) -> None:
+    encoded = json.dumps(payload, default=str, separators=(",", ":")).encode()
+    if not encoded or len(encoded) > MAX_FRAME:
+        raise ValueError("Invalid frame length")
+    sock.sendall(struct.pack("!I", len(encoded)) + encoded)
+
+
+def envelope(event_type: str, payload: dict[str, Any], correlation_id: str | None = None) -> dict[str, Any]:
+    event = {
+        "id": str(uuid4()),
+        "type": event_type,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "payload": payload,
+    }
+    if correlation_id:
+        event["correlationId"] = correlation_id
+    return event
+
+
+@dataclass(eq=False)
+class ClientConnection:
+    sock: socket.socket
+    address: tuple[str, int]
+    user_id: str
+    session_id: str = field(default_factory=lambda: str(uuid4()))
+    send_lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def send(self, event: dict[str, Any]) -> None:
+        with self.send_lock:
+            send_frame(self.sock, event)
+
+    def close(self) -> None:
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.sock.close()
+
+
+@dataclass
+class FileTransfer:
+    transfer_id: str
+    session_id: str
+    connection: ClientConnection
+    user_id: str
+    conversation_id: str
+    client_id: str
+    filename: str
+    content_type: str
+    expected_bytes: int
+    expected_sha256: str
+    category: str
+    caption: str
+    duration: float | None
+    temp_path: str
+    next_sequence: int = 0
+    received_bytes: int = 0
+    digest: Any = field(default_factory=hashlib.sha256)
+    updated_monotonic: float = field(default_factory=time.monotonic)
+    finalizing: bool = False
+
+
+class SokviaTcpServer:
+    """Explicit native socket server with one worker thread per TCP client."""
+
+    def __init__(self, address: tuple[str, int], database: Any | None = None) -> None:
+        self.address = address
+        self.database = database
+        self._provided_database = database is not None
+        self.mongo_client: MongoClient[dict[str, Any]] | None = None
+        self.listener: socket.socket | None = None
+        self.accept_thread: threading.Thread | None = None
+        self.client_threads: set[threading.Thread] = set()
+        self.connections: dict[str, set[ClientConnection]] = {}
+        self.registry_lock = threading.RLock()
+        self.transfer_lock = threading.RLock()
+        self.transfers: dict[str, FileTransfer] = {}
+        self.transfer_cleanup_thread: threading.Thread | None = None
+        self.stop_event = threading.Event()
+        self.started_at = datetime.now(UTC)
+        self.messages_processed = 0
+
+    def start(self) -> None:
+        if self.listener:
+            return
+        if self.database is None:
+            if not settings.mongodb_uri:
+                raise RuntimeError("MONGODB_URI is required")
+            self.mongo_client = MongoClient(
+                settings.mongodb_uri,
+                server_api=ServerApi("1", strict=True, deprecation_errors=True),
+                serverSelectionTimeoutMS=settings.mongodb_timeout_ms,
+                connectTimeoutMS=settings.mongodb_timeout_ms,
+                socketTimeoutMS=settings.mongodb_timeout_ms,
+                timeoutMS=settings.mongodb_timeout_ms,
+                retryReads=True,
+                retryWrites=True,
+                appname="sokvia-tcp",
+                tz_aware=True,
+            )
+            self.mongo_client.admin.command("ping")
+            self.database = self.mongo_client[settings.mongodb_database]
+
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(self.address)
+        listener.listen(128)
+        listener.settimeout(0.5)
+        self.listener = listener
+        bound = listener.getsockname()
+        self.address = (str(bound[0]), int(bound[1]))
+        self.stop_event.clear()
+        self.started_at = datetime.now(UTC)
+        self.accept_thread = threading.Thread(
+            target=self._accept_loop,
+            name="sokvia-tcp-accept",
+            daemon=True,
+        )
+        self.accept_thread.start()
+        self.transfer_cleanup_thread = threading.Thread(
+            target=self._transfer_cleanup_loop, name="sokvia-transfer-cleanup", daemon=True,
+        )
+        self.transfer_cleanup_thread.start()
+
+    def serve_forever(self) -> None:
+        self.start()
+        if self.accept_thread:
+            self.accept_thread.join()
+
+    def _accept_loop(self) -> None:
+        assert self.listener is not None
+        while not self.stop_event.is_set():
+            try:
+                client, address = self.listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            client.settimeout(None)
+            worker = threading.Thread(
+                target=self._handle_client,
+                args=(client, address),
+                name=f"sokvia-tcp-client-{address[0]}:{address[1]}",
+                daemon=True,
+            )
+            with self.registry_lock:
+                self.client_threads.add(worker)
+            worker.start()
+
+    def _handle_client(self, sock: socket.socket, address: tuple[str, int]) -> None:
+        connection: ClientConnection | None = None
+        try:
+            user = self._authenticate(sock)
+            if not user:
+                return
+            connection = ClientConnection(sock=sock, address=address, user_id=user["_id"])
+            became_online = self._register(connection)
+            connection.send(
+                envelope(
+                    "auth.ready",
+                    {"userId": user["_id"], "sessionId": connection.session_id},
+                )
+            )
+            if became_online:
+                self._broadcast_presence(user["_id"], True, None)
+            while not self.stop_event.is_set():
+                event = receive_packet(sock)
+                if event.get("type") == "file.chunk" and "data" in event:
+                    self._file_chunk(connection, event)
+                else:
+                    self._process_event(connection, event)
+        except (ConnectionError, OSError, ValueError, TypeError, json.JSONDecodeError, PyMongoError):
+            pass
+        finally:
+            if connection:
+                became_offline = self._unregister(connection)
+                if became_offline:
+                    last_seen = datetime.now(UTC)
+                    try:
+                        self.database.users.update_one(
+                            {"_id": connection.user_id},
+                            {"$set": {"last_seen": last_seen}},
+                        )
+                    except PyMongoError:
+                        pass
+                    self._broadcast_presence(connection.user_id, False, last_seen)
+            else:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            with self.registry_lock:
+                self.client_threads.discard(threading.current_thread())
+
+    def _authenticate(self, sock: socket.socket) -> dict[str, Any] | None:
+        try:
+            frame = receive_frame(sock)
+            if frame.get("type") != "auth":
+                return None
+            token = str(frame.get("payload", {}).get("accessToken", ""))
+            payload = decode_access_token(token)
+            return self.database.users.find_one(
+                {"_id": payload["sub"], "email_verified": True, "status": "active"}
+            )
+        except (jwt.InvalidTokenError, KeyError, ValueError, PyMongoError, OSError):
+            return None
+
+    def _register(self, connection: ClientConnection) -> bool:
+        with self.registry_lock:
+            sessions = self.connections.setdefault(connection.user_id, set())
+            was_offline = not sessions
+            sessions.add(connection)
+            return was_offline
+
+    def _unregister(self, connection: ClientConnection) -> bool:
+        self._cancel_session_transfers(connection.session_id)
+        connection.close()
+        with self.registry_lock:
+            sessions = self.connections.get(connection.user_id)
+            if not sessions:
+                return False
+            sessions.discard(connection)
+            if sessions:
+                return False
+            self.connections.pop(connection.user_id, None)
+            return True
+
+    def _process_event(self, connection: ClientConnection, event: dict[str, Any]) -> None:
+        event_type = event.get("type")
+        correlation = event.get("correlationId") or event.get("id")
+        if event_type == "ping":
+            connection.send(envelope("pong", {}, correlation))
+        elif event_type == "message.send":
+            self._send_message(connection, event.get("payload") or {}, correlation)
+        elif event_type in {"message.delivered", "message.read"}:
+            self._record_receipt(connection, event_type, event.get("payload") or {}, correlation)
+        elif event_type in {"typing.start", "typing.stop"}:
+            self._typing(connection, event_type, event.get("payload") or {}, correlation)
+        elif event_type == "conversation.notify":
+            self._notify_conversation(connection, event.get("payload") or {}, correlation)
+        elif event_type == "file.start":
+            self._file_start(connection, event.get("payload") or {}, correlation)
+        elif event_type == "file.complete":
+            self._file_complete(connection, event.get("payload") or {}, correlation)
+        elif event_type == "file.cancel":
+            self._file_cancel(connection, event.get("payload") or {}, correlation)
+        elif event_type in {"call.offer", "call.answer", "call.ice", "call.end"}:
+            self._relay_call(connection, event_type, event.get("payload") or {}, correlation)
+        else:
+            connection.send(
+                envelope("error", {"code": "UNSUPPORTED_EVENT", "message": "Unsupported event"}, correlation)
+            )
+
+    def _send_message(
+        self,
+        connection: ClientConnection,
+        payload: dict[str, Any],
+        correlation: str | None,
+    ) -> None:
+        conversation_id = str(payload.get("conversationId", ""))
+        client_id = str(payload.get("clientId", ""))
+        body = str(payload.get("body", "")).strip()
+        if not conversation_id or not client_id or not body or len(body) > 10_000:
+            connection.send(
+                envelope("message.failed", {"clientId": client_id, "code": "INVALID_MESSAGE"}, correlation)
+            )
+            return
+        if not self._is_member(conversation_id, connection.user_id):
+            connection.send(
+                envelope("message.failed", {"clientId": client_id, "code": "CONVERSATION_NOT_FOUND"}, correlation)
+            )
+            return
+
+        message = self.database.messages.find_one(
+            {"sender_id": connection.user_id, "client_id": client_id}
+        )
+        if not message:
+            message = {
+                "_id": str(uuid4()),
+                "conversation_id": conversation_id,
+                "sender_id": connection.user_id,
+                "client_id": client_id,
+                "body": body,
+                "reply_to_id": payload.get("replyToId"),
+                "created_at": datetime.now(UTC),
+                "edited_at": None,
+                "deleted_at": None,
+            }
+            try:
+                self.database.messages.insert_one(message)
+            except DuplicateKeyError:
+                message = self.database.messages.find_one(
+                    {"sender_id": connection.user_id, "client_id": client_id}
+                )
+                if not message:
+                    raise
+
+        output = self._public_message(message, "sent")
+        connection.send(envelope("message.accepted", output, correlation))
+        recipients = self._member_ids(conversation_id)
+        self._route_to_users(recipients, envelope("message.created", output, correlation))
+        self.messages_processed += 1
+
+    def _file_start(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        transfer_id = str(payload.get("transferId", ""))
+        conversation_id = str(payload.get("conversationId", ""))
+        client_id = str(payload.get("clientId", ""))
+        filename = safe_filename(str(payload.get("filename", "attachment")))
+        content_type = str(payload.get("contentType", ""))
+        expected_sha256 = str(payload.get("sha256", "")).lower()
+        try:
+            expected_bytes = int(payload.get("bytes", 0))
+            UUID(transfer_id)
+        except (ValueError, TypeError):
+            self._file_error(connection, transfer_id, "INVALID_TRANSFER", correlation)
+            return
+        if (
+            not conversation_id or not client_id or len(client_id) > 64
+            or content_type not in ALLOWED_TYPES or expected_bytes <= 0
+            or expected_bytes > settings.max_upload_bytes
+            or len(expected_sha256) != 64
+        ):
+            self._file_error(connection, transfer_id, "INVALID_FILE", correlation)
+            return
+        if not self._is_member(conversation_id, connection.user_id):
+            self._file_error(connection, transfer_id, "CONVERSATION_NOT_FOUND", correlation)
+            return
+        existing = self.database.messages.find_one(
+            {"sender_id": connection.user_id, "client_id": client_id}
+        )
+        if existing:
+            connection.send(envelope(
+                "file.complete", {"transferId": transfer_id, "message": self._public_message(existing, "sent")}, correlation,
+            ))
+            return
+        with self.transfer_lock:
+            active_for_user = sum(1 for item in self.transfers.values() if item.user_id == connection.user_id)
+            if transfer_id in self.transfers or active_for_user >= 3:
+                self._file_error(connection, transfer_id, "TRANSFER_LIMIT", correlation)
+                return
+            descriptor, temp_path = tempfile.mkstemp(prefix="sokvia-upload-", suffix=".part")
+            os.close(descriptor)
+            self.transfers[transfer_id] = FileTransfer(
+                transfer_id=transfer_id, session_id=connection.session_id, connection=connection,
+                user_id=connection.user_id, conversation_id=conversation_id, client_id=client_id,
+                filename=filename, content_type=content_type, expected_bytes=expected_bytes,
+                expected_sha256=expected_sha256, category="voice" if content_type.startswith("audio/") else "chat",
+                caption=str(payload.get("caption", ""))[:2000].strip(),
+                duration=float(payload["duration"]) if payload.get("duration") is not None else None,
+                temp_path=temp_path,
+            )
+        connection.send(envelope("file.ready", {
+            "transferId": transfer_id, "chunkBytes": settings.media_chunk_bytes,
+        }, correlation))
+
+    def _file_chunk(self, connection: ClientConnection, packet: dict[str, Any]) -> None:
+        transfer_id = str(packet.get("transferId", ""))
+        sequence = int(packet.get("sequence", -1))
+        data = packet.get("data")
+        with self.transfer_lock:
+            transfer = self.transfers.get(transfer_id)
+            if not transfer or transfer.session_id != connection.session_id:
+                self._file_error(connection, transfer_id, "TRANSFER_NOT_FOUND")
+                return
+            if transfer.finalizing or sequence != transfer.next_sequence:
+                self._abort_transfer_locked(transfer)
+                self._file_error(connection, transfer_id, "CHUNK_OUT_OF_ORDER")
+                return
+            if not isinstance(data, bytes) or not data or len(data) > settings.media_chunk_bytes:
+                self._abort_transfer_locked(transfer)
+                self._file_error(connection, transfer_id, "INVALID_CHUNK")
+                return
+            if transfer.received_bytes + len(data) > transfer.expected_bytes:
+                self._abort_transfer_locked(transfer)
+                self._file_error(connection, transfer_id, "SIZE_MISMATCH")
+                return
+            with open(transfer.temp_path, "ab") as destination:
+                destination.write(data)
+            transfer.digest.update(data)
+            transfer.received_bytes += len(data)
+            transfer.next_sequence += 1
+            transfer.updated_monotonic = time.monotonic()
+            received = transfer.received_bytes
+            total = transfer.expected_bytes
+        connection.send(envelope("file.progress", {
+            "transferId": transfer_id, "receivedBytes": received, "totalBytes": total,
+            "progress": round(received / total * 100, 2),
+        }))
+
+    def _file_complete(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        transfer_id = str(payload.get("transferId", ""))
+        with self.transfer_lock:
+            transfer = self.transfers.get(transfer_id)
+            if not transfer or transfer.session_id != connection.session_id:
+                self._file_error(connection, transfer_id, "TRANSFER_NOT_FOUND", correlation)
+                return
+            if transfer.received_bytes != transfer.expected_bytes or transfer.digest.hexdigest() != transfer.expected_sha256:
+                self._abort_transfer_locked(transfer)
+                self._file_error(connection, transfer_id, "INTEGRITY_CHECK_FAILED", correlation)
+                return
+            transfer.finalizing = True
+            transfer.updated_monotonic = time.monotonic()
+        connection.send(envelope("file.progress", {
+            "transferId": transfer_id, "receivedBytes": transfer.received_bytes,
+            "totalBytes": transfer.expected_bytes, "progress": 100, "phase": "storing",
+        }, correlation))
+        worker = threading.Thread(
+            target=self._finalize_transfer, args=(transfer, correlation),
+            name=f"sokvia-upload-{transfer_id}", daemon=True,
+        )
+        worker.start()
+
+    def _finalize_transfer(self, transfer: FileTransfer, correlation: str | None) -> None:
+        uploaded: dict[str, Any] | None = None
+        attachment_id = str(uuid4())
+        message_id = str(uuid4())
+        try:
+            uploaded = media_service.upload_path_sync(
+                Path(transfer.temp_path), transfer.filename, transfer.content_type,
+                transfer.user_id, transfer.category,
+            )
+            now = datetime.now(UTC)
+            attachment = {
+                "_id": attachment_id, "message_id": message_id,
+                "conversation_id": transfer.conversation_id, "owner_id": transfer.user_id,
+                "uploader_id": transfer.user_id, "client_id": transfer.client_id,
+                "status": "ready", "created_at": now,
+                **uploaded,
+            }
+            if transfer.duration is not None and not attachment.get("duration"):
+                attachment["duration"] = transfer.duration
+            label = "Voice message" if transfer.content_type.startswith("audio/") else (
+                "Image" if transfer.content_type.startswith("image/") else
+                "Video" if transfer.content_type.startswith("video/") else "Document"
+            )
+            message = {
+                "_id": message_id, "conversation_id": transfer.conversation_id,
+                "sender_id": transfer.user_id, "client_id": transfer.client_id,
+                "body": transfer.caption or label, "reply_to_id": None,
+                "created_at": now, "edited_at": None, "deleted_at": None,
+                "kind": "media", "attachment_ids": [attachment_id],
+            }
+            self.database.attachments.insert_one(attachment)
+            try:
+                self.database.messages.insert_one(message)
+            except DuplicateKeyError:
+                self.database.attachments.delete_one({"_id": attachment_id})
+                media_service.delete_sync(uploaded["public_id"], uploaded["resource_type"])
+                existing = self.database.messages.find_one(
+                    {"sender_id": transfer.user_id, "client_id": transfer.client_id}
+                )
+                if not existing:
+                    raise
+                message = existing
+            output = self._public_message(message, "sent")
+            transfer.connection.send(envelope(
+                "file.complete", {"transferId": transfer.transfer_id, "message": output}, correlation,
+            ))
+            self._route_to_users(
+                self._member_ids(transfer.conversation_id),
+                envelope("message.created", output, correlation),
+            )
+            self.messages_processed += 1
+        except (CloudinaryError, MediaConfigurationError, MediaValidationError, PyMongoError, OSError, KeyError):
+            if uploaded:
+                try:
+                    media_service.delete_sync(uploaded["public_id"], uploaded["resource_type"])
+                except (CloudinaryError, MediaConfigurationError, OSError):
+                    pass
+            self.database.attachments.delete_one({"_id": attachment_id})
+            self.database.messages.delete_one({"_id": message_id})
+            try:
+                self._file_error(transfer.connection, transfer.transfer_id, "UPLOAD_FAILED", correlation)
+            except OSError:
+                pass
+        finally:
+            with self.transfer_lock:
+                self.transfers.pop(transfer.transfer_id, None)
+            self._unlink(transfer.temp_path)
+
+    def _file_cancel(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        transfer_id = str(payload.get("transferId", ""))
+        with self.transfer_lock:
+            transfer = self.transfers.get(transfer_id)
+            if not transfer or transfer.session_id != connection.session_id or transfer.finalizing:
+                self._file_error(connection, transfer_id, "TRANSFER_NOT_FOUND", correlation)
+                return
+            self._abort_transfer_locked(transfer)
+        connection.send(envelope("file.cancelled", {"transferId": transfer_id}, correlation))
+
+    def _file_error(
+        self, connection: ClientConnection, transfer_id: str, code: str,
+        correlation: str | None = None,
+    ) -> None:
+        connection.send(envelope("file.error", {"transferId": transfer_id, "code": code}, correlation))
+
+    def _abort_transfer_locked(self, transfer: FileTransfer) -> None:
+        self.transfers.pop(transfer.transfer_id, None)
+        self._unlink(transfer.temp_path)
+
+    def _cancel_session_transfers(self, session_id: str) -> None:
+        with self.transfer_lock:
+            for transfer in list(self.transfers.values()):
+                if transfer.session_id == session_id and not transfer.finalizing:
+                    self._abort_transfer_locked(transfer)
+
+    def _transfer_cleanup_loop(self) -> None:
+        while not self.stop_event.wait(5):
+            cutoff = time.monotonic() - settings.media_transfer_timeout_seconds
+            expired: list[FileTransfer] = []
+            with self.transfer_lock:
+                for transfer in list(self.transfers.values()):
+                    if not transfer.finalizing and transfer.updated_monotonic < cutoff:
+                        expired.append(transfer)
+                        self._abort_transfer_locked(transfer)
+            for transfer in expired:
+                try:
+                    self._file_error(transfer.connection, transfer.transfer_id, "TRANSFER_TIMEOUT")
+                except OSError:
+                    pass
+
+    @staticmethod
+    def _unlink(path: str) -> None:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+
+    def _record_receipt(
+        self,
+        connection: ClientConnection,
+        event_type: str,
+        payload: dict[str, Any],
+        correlation: str | None,
+    ) -> None:
+        message_id = str(payload.get("messageId", ""))
+        message = self.database.messages.find_one({"_id": message_id})
+        if (
+            not message
+            or message["sender_id"] == connection.user_id
+            or not self._is_member(message["conversation_id"], connection.user_id)
+        ):
+            connection.send(envelope("error", {"code": "RECEIPT_NOT_ALLOWED"}, correlation))
+            return
+        now = datetime.now(UTC)
+        field_name = "read_at" if event_type == "message.read" else "delivered_at"
+        update: dict[str, Any] = {
+            "$setOnInsert": {
+                "_id": str(uuid4()),
+                "message_id": message_id,
+                "conversation_id": message["conversation_id"],
+                "user_id": connection.user_id,
+                "created_at": now,
+            },
+            "$set": {field_name: now},
+        }
+        if event_type == "message.read":
+            update["$set"]["delivered_at"] = now
+        self.database.message_receipts.update_one(
+            {"message_id": message_id, "user_id": connection.user_id},
+            update,
+            upsert=True,
+        )
+        receipt_payload = {
+            "messageId": message_id,
+            "conversationId": message["conversation_id"],
+            "userId": connection.user_id,
+            "status": "read" if event_type == "message.read" else "delivered",
+            "timestamp": now.isoformat(),
+        }
+        self._route_to_users(
+            {message["sender_id"], connection.user_id},
+            envelope(event_type, receipt_payload, correlation),
+        )
+
+    def _typing(
+        self,
+        connection: ClientConnection,
+        event_type: str,
+        payload: dict[str, Any],
+        correlation: str | None,
+    ) -> None:
+        conversation_id = str(payload.get("conversationId", ""))
+        if not self._is_member(conversation_id, connection.user_id):
+            connection.send(envelope("error", {"code": "CONVERSATION_NOT_FOUND"}, correlation))
+            return
+        recipients = self._member_ids(conversation_id) - {connection.user_id}
+        emitted = "typing.started" if event_type == "typing.start" else "typing.stopped"
+        self._route_to_users(
+            recipients,
+            envelope(
+                emitted,
+                {"conversationId": conversation_id, "userId": connection.user_id},
+                correlation,
+            ),
+        )
+
+    def _notify_conversation(
+        self,
+        connection: ClientConnection,
+        payload: dict[str, Any],
+        correlation: str | None,
+    ) -> None:
+        conversation_id = str(payload.get("conversationId", ""))
+        if not self._is_member(conversation_id, connection.user_id):
+            connection.send(envelope("error", {"code": "CONVERSATION_NOT_FOUND"}, correlation))
+            return
+        self._route_to_users(
+            self._member_ids(conversation_id),
+            envelope("conversation.created", {"conversationId": conversation_id}, correlation),
+        )
+        connection.send(
+            envelope("conversation.notified", {"conversationId": conversation_id}, correlation)
+        )
+
+    def _relay_call(
+        self,
+        connection: ClientConnection,
+        event_type: str,
+        payload: dict[str, Any],
+        correlation: str | None,
+    ) -> None:
+        target = str(payload.get("targetUserId", ""))
+        if not target:
+            connection.send(envelope("error", {"code": "TARGET_REQUIRED"}, correlation))
+            return
+        clean_payload = {**payload, "senderId": connection.user_id}
+        self._route_to_users({target}, envelope(event_type, clean_payload, correlation))
+
+    def _broadcast_presence(
+        self,
+        user_id: str,
+        online: bool,
+        last_seen: datetime | None,
+    ) -> None:
+        with self.registry_lock:
+            recipients = set(self.connections)
+        self._route_to_users(
+            recipients,
+            envelope(
+                "presence.changed",
+                {
+                    "userId": user_id,
+                    "online": online,
+                    "lastSeen": last_seen.isoformat() if last_seen else None,
+                },
+            ),
+        )
+
+    def _route_to_users(self, user_ids: set[str], event: dict[str, Any]) -> int:
+        with self.registry_lock:
+            targets = [
+                connection
+                for user_id in user_ids
+                for connection in self.connections.get(user_id, set())
+            ]
+        delivered = 0
+        failed: list[ClientConnection] = []
+        for connection in targets:
+            try:
+                connection.send(event)
+                delivered += 1
+            except (OSError, ValueError):
+                failed.append(connection)
+        for connection in failed:
+            self._unregister(connection)
+        return delivered
+
+    def _is_member(self, conversation_id: str, user_id: str) -> bool:
+        return self.database.conversation_members.find_one(
+            {"conversation_id": conversation_id, "user_id": user_id}
+        ) is not None
+
+    def _member_ids(self, conversation_id: str) -> set[str]:
+        return {
+            item["user_id"]
+            for item in self.database.conversation_members.find(
+                {"conversation_id": conversation_id}, {"user_id": 1}
+            )
+        }
+
+    @staticmethod
+    def _public_attachment(attachment: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": attachment["_id"], "originalName": attachment["original_name"],
+            "contentType": attachment["content_type"], "bytes": attachment["bytes"],
+            "resourceType": attachment["resource_type"], "width": attachment.get("width"),
+            "height": attachment.get("height"), "duration": attachment.get("duration"),
+            "status": attachment.get("status", "ready"),
+        }
+
+    def _public_message(self, message: dict[str, Any], status: str) -> dict[str, Any]:
+        attachments = list(self.database.attachments.find(
+            {"message_id": message["_id"], "status": "ready"}
+        ))
+        return {
+            "id": message["_id"],
+            "conversationId": message["conversation_id"],
+            "senderId": message["sender_id"],
+            "clientId": message["client_id"],
+            "body": message["body"],
+            "createdAt": message["created_at"].isoformat(),
+            "editedAt": message.get("edited_at"),
+            "replyToId": message.get("reply_to_id"),
+            "status": status,
+            "attachments": [self._public_attachment(item) for item in attachments],
+        }
+
+    @property
+    def active_connections(self) -> int:
+        with self.registry_lock:
+            return sum(len(items) for items in self.connections.values())
+
+    @property
+    def online_user_ids(self) -> set[str]:
+        with self.registry_lock:
+            return set(self.connections)
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        listener, self.listener = self.listener, None
+        if listener:
+            listener.close()
+        with self.registry_lock:
+            clients = [connection for sessions in self.connections.values() for connection in sessions]
+        for connection in clients:
+            connection.close()
+        if self.accept_thread and self.accept_thread is not threading.current_thread():
+            self.accept_thread.join(timeout=2)
+        self.accept_thread = None
+        if self.transfer_cleanup_thread and self.transfer_cleanup_thread is not threading.current_thread():
+            self.transfer_cleanup_thread.join(timeout=2)
+        self.transfer_cleanup_thread = None
+        with self.transfer_lock:
+            for transfer in list(self.transfers.values()):
+                if not transfer.finalizing:
+                    self._abort_transfer_locked(transfer)
+        if self.mongo_client:
+            self.mongo_client.close()
+            self.mongo_client = None
+        if not self._provided_database:
+            self.database = None
+
+
+tcp_server = SokviaTcpServer((settings.tcp_host, settings.tcp_port))
+
+
+def request_tcp_event(access_token: str, event: dict[str, Any], expected_type: str) -> dict[str, Any]:
+    """Send a REST-originated operation through the authoritative TCP router."""
+    with socket.create_connection(tcp_server.address, timeout=8) as client:
+        client.settimeout(8)
+        send_frame(client, {"type": "auth", "payload": {"accessToken": access_token}})
+        ready = receive_frame(client)
+        if ready.get("type") != "auth.ready":
+            raise ConnectionError("TCP authentication failed")
+        send_frame(client, event)
+        for _ in range(10):
+            response = receive_frame(client)
+            if response.get("type") in {expected_type, "message.failed", "error"}:
+                return response
+    raise TimeoutError(f"TCP server did not return {expected_type}")
+
+
+def main() -> None:
+    tcp_server.start()
+    print(f"Sokvia TCP server listening on {tcp_server.address[0]}:{tcp_server.address[1]}")
+    try:
+        assert tcp_server.accept_thread is not None
+        tcp_server.accept_thread.join()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        tcp_server.stop()
+
+
+if __name__ == "__main__":
+    main()

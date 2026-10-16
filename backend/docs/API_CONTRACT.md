@@ -1,0 +1,61 @@
+# Sokvia API contract
+
+Base prefix: `/api/v1`. JSON uses camelCase. The OpenAPI document at `/openapi.json` is authoritative alongside this file.
+
+## Authentication
+
+| Method | Path | Authentication | Response |
+|---|---|---|---|
+| POST | `/auth/register` | Public | `202` verification challenge; sends six-digit email OTP |
+| POST | `/auth/verify-email` | Public challenge | Consumes OTP and returns `{ accessToken, user }` |
+| POST | `/auth/verify-email/resend` | Public challenge | Replaces OTP after cooldown |
+| POST | `/auth/login` | Public | `{ accessToken, user }`, sets HttpOnly refresh cookie |
+| GET | `/auth/session` | Refresh cookie | Rotates cookie and returns `{ accessToken, user }` |
+| POST | `/auth/refresh` | Refresh cookie | Rotates cookie and returns `{ accessToken, user }` |
+| POST | `/auth/logout` | Optional cookie | Revokes session and clears cookie |
+| POST | `/auth/ws-ticket` | Bearer access token | One-use 30-second WebSocket ticket |
+| POST | `/auth/forgot-password` | Public | Uniform recovery challenge response |
+| POST | `/auth/password-reset/verify` | Public challenge | Single-use reset authorization |
+| POST | `/auth/password-reset` | Reset authorization | Changes password and revokes sessions |
+
+Refresh tokens are opaque, hashed in MongoDB, rotated on use, and never returned in JSON. Access tokens expire after 15 minutes by default. Unverified and suspended users cannot receive normal sessions or WebSocket tickets.
+
+## Users
+
+- `GET /users/me`
+- `GET /users/search?q=maya&cursor=<username>&limit=20` returns a cursor page of verified, active users excluding the requester. Results expose only ID, username, display name, avatar, presence, and last-seen data.
+
+## Conversations and messages
+
+- `POST /conversations` with `{ "memberId": UUID }` atomically creates or returns a direct conversation. A unique sorted-member key prevents concurrent duplicates.
+- `GET /conversations` returns `{ "items": Conversation[], "nextCursor": null }`.
+- `GET /conversations/{id}/messages?cursor=<ISO-8601>&limit=50` returns oldest-to-newest items.
+- `POST /conversations/{id}/messages` accepts `{ "body", "clientId", "replyToId"? }` and forwards the operation through the native TCP router. Browser clients normally send `message.send` over `/ws`.
+
+Conversation membership is checked before content is returned. `(senderId, clientId)` provides idempotency.
+
+## Health
+
+- `GET /health/live` checks that the API process is alive.
+- `GET /health/ready` and the compatibility route `GET /health` check Atlas and native TCP readiness; dependency failure returns `503` without exposing credentials.
+
+## Administration
+
+All endpoints require `moderator` or `admin`.
+
+- `GET /admin/overview`
+- `GET /admin/users`
+- `GET /admin/monitoring`
+- `/admin/groups`, `/reports`, `/audit-logs`, and `/settings` currently return explicit `schema_pending` empty states until their models are implemented.
+
+## Media
+
+- `POST /media` validates and uploads an authenticated asset to Cloudinary when credentials are configured.
+- `GET /media/{id}/access` checks ownership or conversation membership before returning short-lived signed access.
+
+Chat attachment transport through the native TCP protocol is not yet complete and must not be represented as complete media sharing.
+
+## Errors
+
+FastAPI errors use `{ "detail": string | validation[] }` and appropriate HTTP status codes. A missing membership returns 404 to avoid disclosing private conversation existence.
+Temporary MongoDB failures return `503` with `Retry-After: 3`.

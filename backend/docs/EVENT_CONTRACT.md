@@ -1,0 +1,37 @@
+# Sokvia real-time event contract
+
+Obtain a one-use 30-second ticket from `POST /api/v1/auth/ws-ticket`, then connect to `/ws?ticket=<ticket>`. FastAPI authenticates the ticket and opens a framed native TCP connection for that browser. Browsers never receive the TCP port or database credentials.
+
+Every event has an ID, type, timestamp, optional correlation ID, and payload:
+
+```json
+{"id":"uuid","type":"message.created","timestamp":"2026-10-16T12:00:00Z","correlationId":"request-uuid","payload":{}}
+```
+
+## Client events
+
+- `ping`
+- `message.send`: `{ conversationId, clientId, body, replyToId? }`
+- `message.delivered`: `{ messageId }`
+- `message.read`: `{ messageId }`
+- `typing.start` / `typing.stop`: `{ conversationId }`
+- `conversation.notify`: internal REST-to-TCP notification after creation
+- `call.offer`, `call.answer`, `call.ice`, `call.end`
+
+## Server events
+
+- `connection.ready`
+- `pong`
+- `conversation.created`
+- `conversation.notified`
+- `message.accepted`: durable server acceptance, not recipient delivery
+- `message.created`: persisted message routed to conversation members
+- `message.delivered`: emitted only after a recipient session acknowledges receipt
+- `message.read`: emitted only after a recipient opens the conversation and acknowledges reading
+- `message.failed`: includes the client ID and stable error code
+- `typing.started` / `typing.stopped`
+- `presence.changed`: `{ userId, online, lastSeen }`
+- `call.offer`, `call.answer`, `call.ice`, `call.end`
+- `error`
+
+The server derives sender identity from TCP authentication and ignores client claims. Membership is checked before message, receipt, and typing operations. `(senderId, clientId)` makes message retries idempotent. Transient presence and typing events are not stored. Missed durable messages are recovered through REST history after reconnection.

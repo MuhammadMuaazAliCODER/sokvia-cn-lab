@@ -1,0 +1,172 @@
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
+from app.models import AccountStatus, ConversationKind, UserRole
+
+
+def to_camel(value: str) -> str:
+    first, *rest = value.split("_")
+    return first + "".join(part.capitalize() for part in rest)
+
+
+class ApiModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True, alias_generator=to_camel, populate_by_name=True)
+
+
+class UserOut(ApiModel):
+    id: str
+    username: str
+    display_name: str
+    email: EmailStr
+    role: UserRole
+    status: AccountStatus
+    avatar_url: str | None = None
+    last_seen: datetime | None = None
+    online: bool = False
+    email_verified: bool = False
+
+
+class DiscoveryUserOut(ApiModel):
+    id: str
+    username: str
+    display_name: str
+    avatar_url: str | None = None
+    online: bool = False
+    last_seen: datetime | None = None
+
+
+class SessionOut(ApiModel):
+    access_token: str
+    user: UserOut
+
+
+class LoginIn(ApiModel):
+    identifier: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class RegisterIn(ApiModel):
+    display_name: str = Field(min_length=2, max_length=60)
+    username: str = Field(pattern=r"^[a-zA-Z0-9_]{3,30}$")
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def strong_password(cls, value: str) -> str:
+        if not any(char.isupper() for char in value) or not any(char.isdigit() for char in value):
+            raise ValueError("Password must include an uppercase letter and a number")
+        return value
+
+
+class RegistrationPendingOut(ApiModel):
+    verification_id: str
+    email_hint: str
+    expires_at: datetime
+    resend_at: datetime
+
+
+class VerifyOtpIn(ApiModel):
+    verification_id: str
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class ResendOtpIn(ApiModel):
+    verification_id: str
+
+
+class ForgotPasswordIn(ApiModel):
+    email: EmailStr
+
+
+class ResetPasswordVerifyOut(ApiModel):
+    reset_token: str
+    expires_at: datetime
+
+
+class ResetPasswordIn(ApiModel):
+    reset_token: str
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def strong_password(cls, value: str) -> str:
+        if not any(char.isupper() for char in value) or not any(char.isdigit() for char in value):
+            raise ValueError("Password must include an uppercase letter and a number")
+        return value
+
+
+class ConversationOut(ApiModel):
+    id: str
+    kind: ConversationKind
+    title: str
+    avatar_url: str | None = None
+    last_message: str | None = None
+    last_message_at: datetime | None = None
+    unread_count: int = 0
+    online: bool = False
+    participant_id: str | None = None
+
+
+class AttachmentOut(ApiModel):
+    id: str
+    original_name: str
+    content_type: str
+    bytes: int
+    resource_type: str
+    width: int | None = None
+    height: int | None = None
+    duration: float | None = None
+    status: str = "ready"
+
+
+class MessageOut(ApiModel):
+    id: str
+    conversation_id: str
+    sender_id: str
+    client_id: str
+    body: str
+    created_at: datetime
+    edited_at: datetime | None = None
+    reply_to_id: str | None = None
+    status: str = "sent"
+    attachments: list[AttachmentOut] = []
+
+
+class SendMessageIn(ApiModel):
+    body: str = Field(min_length=1, max_length=10_000)
+    client_id: str = Field(min_length=1, max_length=64)
+    reply_to_id: str | None = None
+
+
+class CreateConversationIn(ApiModel):
+    member_id: str
+
+
+class CursorPage(ApiModel):
+    items: list
+    next_cursor: str | None = None
+
+
+class WsTicketOut(ApiModel):
+    ticket: str
+    expires_in: int = 30
+
+
+class ActivityPoint(ApiModel):
+    time: str
+    messages: int
+    connections: int
+
+
+class AdminOverviewOut(ApiModel):
+    total_members: int
+    online_members: int
+    active_connections: int
+    active_conversations: int
+    groups: int
+    messages_today: int
+    media_uploads: int
+    active_calls: int
+    activity: list[ActivityPoint]

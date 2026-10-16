@@ -120,9 +120,11 @@ class CloudinaryMediaService:
             invalidate=True, timeout=settings.cloudinary_upload_timeout_seconds,
         )
 
-    def signed_url(self, public_id: str, resource_type: str, expires_at: int) -> str:
+    def signed_delivery_url(self, public_id: str, resource_type: str) -> str:
         if not self.configured: raise MediaConfigurationError("Cloudinary is not configured")
-        return cloudinary.CloudinaryResource(public_id, type="authenticated", resource_type=resource_type).build_url(sign_url=True, auth_token={"duration": max(1, expires_at)})
+        return cloudinary.CloudinaryResource(
+            public_id, type="authenticated", resource_type=resource_type,
+        ).build_url(sign_url=True, secure=True)
 
 
 media_service = CloudinaryMediaService()

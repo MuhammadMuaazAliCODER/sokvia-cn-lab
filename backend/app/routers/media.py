@@ -1,9 +1,16 @@
-from datetime import UTC, datetime
+import asyncio
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
+from urllib.error import HTTPError, URLError
+from urllib.request import Request as UrlRequest
+from urllib.request import urlopen
 from uuid import uuid4
 
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+import jwt
+from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import StreamingResponse
 
+from app.core.config import settings
 from app.dependencies import CurrentUser, Db
 from app.services.media import MediaConfigurationError, MediaValidationError, media_service
 
@@ -33,18 +40,70 @@ async def upload_media(user: CurrentUser, db: Db, file: Annotated[UploadFile, Fi
     return {"id": attachment["_id"], "status": "ready", "bytes": attachment["bytes"], "contentType": attachment["content_type"], "originalName": attachment["original_name"]}
 
 
-@router.get("/{attachment_id}/access")
-async def access_media(attachment_id: str, user: CurrentUser, db: Db) -> dict:
+async def authorized_attachment(attachment_id: str, user_id: str, db: Db) -> dict:
     attachment = await db.attachments.find_one({"_id": attachment_id})
     if not attachment: raise HTTPException(status_code=404, detail="Attachment not found")
-    authorized = attachment["owner_id"] == user["_id"]
+    authorized = attachment["owner_id"] == user_id
     if not authorized and attachment.get("message_id"):
         message = await db.messages.find_one({"_id": attachment["message_id"]})
-        authorized = bool(message and await db.conversation_members.find_one({"conversation_id": message["conversation_id"], "user_id": user["_id"]}))
+        authorized = bool(message and await db.conversation_members.find_one({"conversation_id": message["conversation_id"], "user_id": user_id}))
     if not authorized: raise HTTPException(status_code=404, detail="Attachment not found")
-    try: url = media_service.signed_url(attachment["public_id"], attachment["resource_type"], 300)
-    except MediaConfigurationError as exc: raise HTTPException(status_code=503, detail="Media storage is unavailable") from exc
+    return attachment
+
+
+@router.get("/{attachment_id}/access")
+async def access_media(attachment_id: str, request: Request, user: CurrentUser, db: Db) -> dict:
+    await authorized_attachment(attachment_id, user["_id"], db)
+    expires_at = datetime.now(UTC) + timedelta(minutes=5)
+    token = jwt.encode(
+        {"sub": user["_id"], "attachment": attachment_id, "aud": "sokvia-media", "exp": expires_at},
+        settings.jwt_secret, algorithm="HS256",
+    )
+    url = str(request.url_for("stream_media", attachment_id=attachment_id).include_query_params(token=token))
     return {"url": url, "expiresIn": 300}
+
+
+@router.get("/{attachment_id}/content", name="stream_media")
+async def stream_media(attachment_id: str, token: str, request: Request, db: Db) -> StreamingResponse:
+    try:
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"], audience="sokvia-media")
+        if payload.get("attachment") != attachment_id:
+            raise jwt.InvalidTokenError("Attachment mismatch")
+        user_id = str(payload["sub"])
+    except (jwt.InvalidTokenError, KeyError) as exc:
+        raise HTTPException(status_code=404, detail="Attachment not found") from exc
+    attachment = await authorized_attachment(attachment_id, user_id, db)
+    try:
+        upstream_url = media_service.signed_delivery_url(attachment["public_id"], attachment["resource_type"])
+        headers = {"User-Agent": "Sokvia-Media-Proxy/1.0"}
+        if range_header := request.headers.get("range"):
+            headers["Range"] = range_header
+        upstream = await asyncio.to_thread(
+            urlopen, UrlRequest(upstream_url, headers=headers),
+            timeout=settings.cloudinary_upload_timeout_seconds,
+        )
+    except (MediaConfigurationError, HTTPError, URLError, TimeoutError) as exc:
+        raise HTTPException(status_code=503, detail="Media is temporarily unavailable") from exc
+
+    def content():
+        try:
+            while chunk := upstream.read(settings.media_chunk_bytes):
+                yield chunk
+        finally:
+            upstream.close()
+
+    response_headers = {
+        "Accept-Ranges": upstream.headers.get("Accept-Ranges", "bytes"),
+        "Cache-Control": "private, max-age=240",
+        "Content-Disposition": f'inline; filename="{attachment["original_name"].replace(chr(34), "_")}"',
+    }
+    for name in ("Content-Range", "Content-Length", "ETag", "Last-Modified"):
+        if value := upstream.headers.get(name):
+            response_headers[name] = value
+    return StreamingResponse(
+        content(), status_code=getattr(upstream, "status", 200),
+        media_type=attachment["content_type"], headers=response_headers,
+    )
 
 
 @router.get("/conversation/{conversation_id}")

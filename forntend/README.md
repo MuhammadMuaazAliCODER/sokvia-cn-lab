@@ -1,141 +1,570 @@
-# Sokvia — Frontend
+# Sokvia Frontend
 
-The React client for Sokvia: real-time messaging, authentication flows, media,
-call foundations, and the role-guarded **Sokvia Control** administration area.
+<p align="center">
+  <img src="public/sokvia-favicon.png" width="88" alt="Sokvia logo" />
+</p>
 
-Built with **React 19 + Vite 7 + TypeScript 5.9** and **Tailwind CSS 4**.
+The Sokvia frontend is a responsive React application for secure real-time chat,
+media sharing, voice notes, WebRTC calls, personal profiles, call history, and the
+role-protected **Sokvia Control** administration experience.
 
-> **Note on naming:** this directory is spelled `forntend` intentionally to match
-> the requested project layout. It is not a typo.
+It uses REST for durable server state and the browser's native WebSocket API for
+real-time events and socket-mediated binary uploads. No Socket.IO client or fake
+production data layer is used.
 
-## Run locally
+- **Production:** [https://sokvia.vercel.app](https://sokvia.vercel.app)
+- **Local development:** `http://127.0.0.1:5173`
+- **Backend guide:** [../backend/README.md](../backend/README.md)
 
-**Prerequisite:** a running Sokvia backend (see [`../backend/README.md`](../backend/README.md)).
+> The directory is intentionally named `forntend` to preserve the requested project
+> structure. Use this spelling in commands, CI settings, and deployment roots.
+
+## Contents
+
+- [Experience](#experience)
+- [Technology stack](#technology-stack)
+- [Architecture](#architecture)
+- [Source layout](#source-layout)
+- [Getting started](#getting-started)
+- [Environment variables](#environment-variables)
+- [Routes](#routes)
+- [Feature details](#feature-details)
+- [State management](#state-management)
+- [Real-time lifecycle](#real-time-lifecycle)
+- [Media and calling](#media-and-calling)
+- [Design system](#design-system)
+- [Accessibility and responsiveness](#accessibility-and-responsiveness)
+- [Performance](#performance)
+- [Testing](#testing)
+- [Production build and deployment](#production-build-and-deployment)
+- [Current status and roadmap](#current-status-and-roadmap)
+
+## Experience
+
+### Public product
+
+- Premium Sokvia landing page
+- Responsive public navigation and footer
+- Login, registration, email verification, forgot-password, and reset-password flows
+- Password visibility, field validation, inline errors, and loading states
+- Branded 404, unauthorized, forbidden, suspended, and unavailable states
+
+### Authenticated application
+
+- Desktop-first conversation layout with mobile-specific navigation
+- Private user discovery and conversation creation
+- Real-time messages, typing, presence, delivery/read receipts, retries, and drafts
+- Image, video, document, and voice-note transfers
+- Media gallery, playback, downloads, and deletion-safe rendering
+- Audio/video calling layer that remains mounted across authenticated navigation
+- Contacts, call history, authorized groups, profile editing, and settings
+- Profile picture, display-name management, and secure logout
+
+### Sokvia Control
+
+- Protected moderator/admin route tree
+- Responsive navigation and overview dashboard
+- Real backend metrics and Recharts visualization
+- Members, groups, monitoring, reports, audit logs, and settings resource surfaces
+- Honest schema-pending and unavailable states where backend mutations do not exist
+
+## Technology stack
+
+| Area | Package/API | How Sokvia uses it |
+|---|---|---|
+| Framework | React 19 | Component rendering and hooks |
+| Build system | Vite 7 | Development server, HMR, production chunks |
+| Language | TypeScript 5.9 strict mode | Contracts and compile-time safety |
+| Styling | Tailwind CSS 4 | Responsive utility styling |
+| UI primitives | shadcn-style local components | Buttons, inputs, feedback, layouts |
+| Icons | Lucide React | Consistent accessible iconography |
+| Animation | Motion | Carefully controlled transitions |
+| Routing | React Router 7 | Lazy public/protected/admin routing |
+| Server state | TanStack Query 5 | REST cache and invalidation |
+| Client state | Zustand 5 | Auth, drafts, realtime, call state |
+| Forms | React Hook Form | Controlled form workflows |
+| Validation | Zod 4 | Auth and form schemas |
+| HTTP | Axios | Typed centralized API client |
+| Charts | Recharts 3 | Admin activity charts |
+| Real-time | Native `WebSocket` | Events and binary media packets |
+| Calls | `RTCPeerConnection` | Audio/video media transport |
+| Voice | `MediaRecorder` | Voice-note recording |
+| Unit/component tests | Vitest, React Testing Library | Logic and UI behavior |
+| Browser tests | Playwright | Multi-context end-to-end acceptance |
+
+## Architecture
+
+```mermaid
+flowchart TB
+    Router[React Router]
+    Screens[Feature screens]
+    Query[TanStack Query]
+    Stores[Zustand stores]
+    API[Central Axios API client]
+    WS[WebSocketManager singleton]
+    REST[FastAPI REST]
+    Gateway[FastAPI WebSocket gateway]
+    Calls[Call controller + WebRTC manager]
+
+    Router --> Screens
+    Screens --> Query
+    Screens --> Stores
+    Query --> API --> REST
+    Stores <--> WS <--> Gateway
+    Calls <--> WS
+    Calls --> Screens
+```
+
+### Architectural rules
+
+- Presentation components do not create ad-hoc `fetch` calls.
+- `src/services/endpoints.ts` is the typed REST service map.
+- `src/services/api.ts` centralizes the base URL, bearer token, refresh handling,
+  timeouts, and standardized API errors.
+- One `WebSocketManager` owns one authenticated browser connection.
+- TanStack Query owns persisted REST state; Zustand owns ephemeral client/realtime state.
+- The backend remains the source of truth for roles, membership, receipts, and success.
+- A success state is never shown before the corresponding server operation succeeds.
+- Production mode does not silently replace backend responses with mock responses.
+
+## Source layout
+
+```text
+forntend/
+├── public/                         Static brand/favicons
+├── src/
+│   ├── app/
+│   │   ├── providers.tsx           Query/session/WS/call providers
+│   │   ├── route-guards.tsx        Authentication and role guards
+│   │   └── router.tsx              Lazy route tree
+│   ├── components/
+│   │   ├── common/                 Brand, feedback, theme toggle
+│   │   ├── layout/                 Shared authenticated section layout
+│   │   └── ui/                     Button and input primitives
+│   ├── features/
+│   │   ├── auth/                   Full authentication/recovery flow
+│   │   ├── chat/                   Conversations, messages, discovery
+│   │   ├── contacts/               Member search and chat creation
+│   │   ├── groups/                 Authorized group listing
+│   │   ├── media/                  Uploads, gallery, playback, voice notes
+│   │   ├── calls/                  WebRTC manager, controller, overlay, history
+│   │   ├── profile/                Name/avatar/account/logout
+│   │   ├── settings/               Theme/accessibility/privacy state
+│   │   ├── admin/                  Sokvia Control
+│   │   ├── landing/                Marketing page
+│   │   └── errors/                 Error experiences
+│   ├── services/
+│   │   ├── api.ts                  Axios instance and token refresh
+│   │   ├── endpoints.ts            Typed REST services
+│   │   └── websocket-manager.ts    Native WS lifecycle and upload protocol
+│   ├── stores/
+│   │   ├── auth-store.ts           In-memory access session
+│   │   ├── chat-store.ts           Realtime state and drafts
+│   │   └── call-store.ts           Global call state
+│   ├── styles/globals.css          Tailwind, tokens, themes, motion
+│   ├── types/contracts.ts          API/event/domain contracts
+│   └── main.tsx
+├── tests/e2e/                       Playwright specs and data lifecycle
+├── docs/                            Frontend status and assumptions
+├── .env.example
+├── package.json
+├── playwright.config.ts
+└── vite.config.ts
+```
+
+## Getting started
+
+### Requirements
+
+- Node.js 20 or newer
+- npm
+- Running Sokvia backend
+
+### Installation
 
 ```bash
 cd forntend
 npm install
-cp .env.example .env      # point it at the FastAPI server
-npm run dev               # http://localhost:5173
+cp .env.example .env
+npm run dev
 ```
 
-### Environment variables
+Open `http://127.0.0.1:5173`.
 
-| Variable | Default | Description |
-|---|---|---|
-| `VITE_API_BASE_URL` | `http://localhost:8000/api/v1` | REST base URL |
-| `VITE_WS_URL` | `ws://localhost:8000/ws` | WebSocket gateway URL |
-| `VITE_APP_NAME` | `Sokvia` | Display name |
-
-> **No secrets belong in `VITE_` variables** — anything with this prefix is
-> bundled into the browser build. Cloudinary, SMTP, JWT, and database credentials
-> stay backend-side.
-
-## Scripts
+### Commands
 
 | Command | Purpose |
 |---|---|
-| `npm run dev` | Vite dev server with HMR |
-| `npm run build` | Type-check (`tsc -b`) then production build |
-| `npm run preview` | Serve the production build locally |
-| `npm run typecheck` | TypeScript project build (no emit) |
-| `npm test` | Vitest unit/component tests |
-| `npm run test:watch` | Vitest in watch mode |
-| `npm run test:e2e` | Playwright end-to-end suite |
+| `npm run dev` | Start Vite with hot module replacement |
+| `npm run typecheck` | Run the strict TypeScript project build |
+| `npm test` | Run all Vitest tests once |
+| `npm run test:watch` | Run Vitest interactively |
+| `npm run test:e2e` | Run Playwright browser acceptance tests |
+| `npm run build` | Typecheck and create the production bundle |
+| `npm run preview` | Preview `dist` locally |
 
-## Project structure
+## Environment variables
 
+```dotenv
+VITE_API_BASE_URL=http://127.0.0.1:8000/api/v1
+VITE_WS_URL=ws://127.0.0.1:8000/ws
+VITE_APP_NAME=Sokvia
 ```
-forntend/
-├── src/
-│   ├── app/            router.tsx, providers.tsx, route-guards.tsx
-│   ├── components/
-│   │   ├── common/     brand, feedback (loading/empty/error), theme toggle
-│   │   └── ui/         button, input primitives
-│   ├── features/
-│   │   ├── auth/       login, register, verify-email, forgot/reset password, OTP input
-│   │   ├── chat/       chat layout, chat page, new-chat dialog
-│   │   ├── admin/      Control layout, dashboard, resource pages
-│   │   ├── calls/      global controller, WebRTC manager, responsive call interface
-│   │   ├── media/      attachment composer/messages/gallery + voice recorder
-│   │   ├── errors/     error page (404 / 403 / 401 / unavailable / suspended)
-│   │   └── landing/    public landing page
-│   ├── services/       api client, endpoint map, websocket-manager
-│   ├── stores/         auth-store, chat-store (Zustand)
-│   ├── lib/            config, utils
-│   ├── types/          contracts
-│   └── styles/         globals.css (Tailwind)
-├── tests/e2e/          Playwright specs + global setup/teardown
-├── public/             static assets (favicon)
-└── docs/               contract assumptions, implementation status
+
+Production currently targets:
+
+```dotenv
+VITE_API_BASE_URL=https://sokviabackend.vercel.app/api/v1
+VITE_WS_URL=wss://sokviabackend.vercel.app/ws
+VITE_APP_NAME=Sokvia
 ```
+
+Only browser-safe configuration belongs here. Never add MongoDB URIs, Cloudinary
+secrets, SMTP credentials, JWT/OTP secrets, refresh tokens, or private TURN credentials.
 
 ## Routes
 
-| Path | Access | Screen |
+### Public
+
+| Route | Screen |
+|---|---|
+| `/` | Landing page |
+| `/login` | Login |
+| `/register` | Account registration |
+| `/verify-email` | Six-digit registration verification |
+| `/forgot-password` | Recovery request |
+| `/reset-password` | Recovery OTP and new password |
+| `/unauthorized` | Authentication required |
+| `/forbidden` | Insufficient role |
+| `/unavailable` | Service unavailable |
+| `/suspended` | Suspended account |
+| `*` | Not found |
+
+### Authenticated application
+
+| Route | Screen | Data source |
 |---|---|---|
-| `/` | Public | Landing |
-| `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password` | Public | Auth flow |
-| `/app` | Authenticated | Chat (index) |
-| `/app/groups`, `/calls`, `/contacts`, `/settings`, `/profile` | Authenticated | Placeholders pending their APIs |
-| `/admin` | `admin` / `moderator` | Control dashboard |
-| `/admin/members`, `/groups`, `/monitoring`, `/reports`, `/audit-logs`, `/settings` | `admin` / `moderator` | Control resources |
-| `/unauthorized`, `/forbidden`, `/unavailable`, `/suspended`, `*` | Public | Error pages |
+| `/app` | Conversations and chat | REST + WebSocket/TCP |
+| `/app/contacts` | User discovery | `/users/search`, `/conversations` |
+| `/app/calls` | Call history and redial | `/calls`, WebRTC controller |
+| `/app/groups` | Authorized group list | `/conversations` filtered by kind |
+| `/app/profile` | Profile editor and logout | `/users/me`, `/media` |
+| `/app/settings` | Appearance/accessibility/privacy | Browser preferences + support state |
 
-Route access is enforced by `ProtectedRoute` in `src/app/route-guards.tsx`.
+Mobile navigation exposes Chats, Contacts, Calls, Groups, and You. Logout lives in
+Profile so it remains available without occupying a permanent bottom-navigation slot.
 
-## Architecture
+### Sokvia Control
 
-- **TanStack Query** owns all REST server state (queries, caching, invalidation).
-- **Zustand** owns the in-memory access token, drafts, connection state, optimistic
-  messages, presence, typing, and bounded event state.
-- **`WebSocketManager`** (`src/services/websocket-manager.ts`) owns the single
-  browser WebSocket: ticket acquisition, TCP-gateway events, acknowledgments,
-  duplicate-event protection, heartbeats, and bounded exponential backoff + jitter.
-- **Refresh tokens are never persisted in browser storage** — they live only in
-  HttpOnly cookies set by the backend.
+| Route | Screen |
+|---|---|
+| `/admin` | Overview and activity chart |
+| `/admin/members` | Member-management surface |
+| `/admin/groups` | Group-management surface |
+| `/admin/monitoring` | TCP/network monitoring surface |
+| `/admin/reports` | Moderation reports surface |
+| `/admin/audit-logs` | Administrative audit surface |
+| `/admin/settings` | Operational settings surface |
 
-On WebSocket loss the client clears transient typing/presence state, marks
-unacknowledged sends failed, preserves drafts, and reconnects with backoff;
-`connection.ready` invalidates conversation/history queries so durable state is
-recovered from the backend. Chat media uses binary socket chunks with authoritative
-server progress; private playback/download URLs are short-lived grants to the
-backend proxy and are reacquired after refresh.
+`ProtectedRoute` enforces authentication and accepted server roles before rendering.
 
-Backend-dependent views never substitute production responses with mock data.
-When the backend is absent or a schema is unconfirmed, the UI reports that state
-explicitly (loading / empty / error components in `components/common/feedback.tsx`).
+## Feature details
 
-One-to-one calls are initiated from a direct conversation. The global call layer stays
-mounted across authenticated navigation; WebSocket/TCP carries only authorized SDP,
-ICE, and lifecycle events while `RTCPeerConnection` carries audio/video. ICE servers
-come from authenticated backend configuration so TURN credentials are not bundled in
-the frontend.
+### Authentication
 
-The authoritative contracts live in the backend:
-[`../backend/docs/API_CONTRACT.md`](../backend/docs/API_CONTRACT.md) and
-[`../backend/docs/EVENT_CONTRACT.md`](../backend/docs/EVENT_CONTRACT.md).
+Registration does not pretend to create a complete session. It submits the account,
+navigates to email verification, accepts the server challenge, and stores the returned
+short-lived access token only after successful verification. Session restoration uses
+the backend-managed HttpOnly refresh cookie.
+
+Axios retries one unauthorized request after a single shared refresh operation. Failed
+refresh clears the local session, preventing concurrent requests from launching a
+refresh storm.
+
+### Private chat
+
+- Server-backed discovery is debounced.
+- Conversation creation is duplicate-safe on the backend.
+- The composer preserves one draft per conversation.
+- New messages render optimistically with a unique client ID.
+- Server acceptance reconciles the optimistic entry instead of appending a duplicate.
+- Failed sends remain visible with explicit retry.
+- Typing events stop after inactivity.
+- Incoming messages update conversation preview/unread state without full-list flicker.
+- History and live events merge by stable message/client identity.
+- Connection recovery invalidates conversations and messages to recover missed state.
+
+### Contacts
+
+Contacts provides responsive, backend-driven member search, online state, avatars,
+usernames, errors, empty states, and one-click private conversation creation. Opening a
+contact routes directly to the selected conversation.
+
+### Calls history
+
+The Calls screen displays real MongoDB call records: peer, direction, kind, outcome,
+and start time. Audio/video actions re-enter the global WebRTC call controller with the
+recorded conversation and participant.
+
+### Profile and settings
+
+- Display names are normalized and persisted through `PATCH /users/me`.
+- Profile images are client-validated, uploaded through the authenticated profile
+  media endpoint, and immediately reflected in app navigation.
+- Account username, email, role, profile settings, and secure logout are visible.
+- Theme selection persists in browser storage; reduced motion follows system settings.
+- Unsupported notification controls are described honestly rather than rendered as
+  fake working switches.
+
+### Groups
+
+The Groups screen displays and opens real authorized group conversations returned by
+the server. Group creation, member/owner roles, leave, and moderation controls remain
+disabled at the product level until the full backend group contract exists.
+
+## State management
+
+### TanStack Query
+
+Used for:
+
+- Conversation lists
+- Message history
+- User/contacts search
+- Media gallery/access grants
+- Call history and configuration
+- Admin overview/resources
+
+Realtime events update or invalidate relevant query keys. Query caching avoids
+unnecessary refetches while preserving the backend as the durable source of truth.
+
+### Zustand
+
+`auth-store` holds:
+
+- Current user
+- In-memory access token
+- Session-restoration status
+
+`chat-store` holds:
+
+- Connection status
+- Drafts by conversation
+- Typing users
+- Presence
+- Optimistic/live messages
+- Bounded processed event IDs
+
+`call-store` holds the current global incoming/outgoing/active call state.
+
+Long-lived refresh tokens and unbounded message histories are not stored in Zustand.
+
+## Real-time lifecycle
+
+The `WebSocketManager` exists outside React components and provides:
+
+- Ticket acquisition and authenticated connection establishment
+- A single active connection
+- Connection-state updates
+- JSON event serialization
+- Request correlation and acknowledgement promises
+- Duplicate-event rejection with bounded history
+- Exponential reconnect backoff with jitter
+- Ping/pong support
+- Message and upload timeouts
+- Binary file chunks and server progress
+- Upload cancellation
+- Logout cleanup
+
+When the connection drops, transient presence/typing is cleared, drafts remain, and
+reconnection recovers durable messages through REST.
+
+## Media and calling
+
+### Attachments
+
+The composer accepts a bounded set of allowed image, video, document, and archive
+types. It validates count, MIME, non-empty size, and maximum size before transfer.
+Each file has a transfer ID, preview, progress, phase, cancel, error, and retry state.
+After `file.complete`, the successfully sent file is removed from the pending queue;
+failed items remain available for retry.
+
+Private media playback first acquires a short-lived backend grant. Audio/video controls
+use the backend proxy, which supports HTTP range requests. Object URLs created for local
+previews are revoked during cleanup.
+
+### Voice notes
+
+The MediaRecorder hook handles microphone permission, compatible MIME selection,
+duration, start/stop, cancellation, preview, upload, errors, and stream cleanup.
+
+### Audio/video calls
+
+The WebRTC manager uses:
+
+- `navigator.mediaDevices.getUserMedia()`
+- `RTCPeerConnection`
+- SDP offer/answer
+- Trickle ICE with early-candidate buffering
+- Local and remote `MediaStream`
+- Track enable/disable for mute/camera
+- Device switching where browser support exists
+- Deterministic track, peer, timer, and state cleanup
+
+The global call layer stays mounted while navigating. WebSocket/TCP transports only
+authorized signaling; WebRTC transports media.
+
+Camera/microphone access requires HTTPS on non-localhost origins. Production-quality
+connectivity across restrictive NAT requires TURN.
+
+## Design system
+
+Sokvia uses an original messaging identity rather than cloning another product.
+
+| Token | Dark theme role |
+|---|---|
+| Midnight Navy `#101724` | Primary foundation |
+| Deep Navy `#18273A` | Secondary surfaces |
+| Mint Cyan `#54E3CF` | Primary action/accent |
+| Soft Violet `#9D8CFF` | Secondary accent |
+| Ice White `#F7FAFF` | Main text |
+| Mist Blue `#A8BDD3` | Muted text |
+
+CSS variables drive light/dark surfaces, text, borders, shadows, accents, danger
+states, and chat backgrounds. Product screens use compact, layered cards, controlled
+ambient color, consistent radii, refined shadows, and purposeful hover/focus states.
+
+## Accessibility and responsiveness
+
+- Semantic buttons, labels, headings, navigation, dialogs, logs, and status regions
+- Visible `:focus-visible` outlines
+- Keyboard-compatible forms and Enter-to-send
+- Escape handling and initial focus in discovery dialog
+- Screen-reader labels on icon-only controls
+- `aria-live` and `role="alert"` for meaningful asynchronous state
+- System `prefers-reduced-motion` support
+- WCAG-conscious theme tokens
+- Mobile layouts use dynamic viewport units and do not depend on desktop rails
+- The chat composer and mobile navigation remain reachable at small viewport heights
+- Tables/resources use responsive layouts in Sokvia Control
+
+## Performance
+
+- Route-level lazy loading and Suspense fallbacks
+- Server-state caching and targeted invalidation
+- One WebSocket connection instead of component-owned duplicates
+- Bounded realtime event history
+- Stable message/client IDs and merge logic
+- Debounced user search
+- Lazy browser loading for remote visual media where applicable
+- Cleanup for event listeners, timers, media streams, peer connections, and object URLs
+- Production chunk splitting through Vite
+
+Long-conversation virtualization and full cursor UI remain roadmap work; message state
+is bounded on the realtime side and durable history is owned by the server.
 
 ## Testing
 
+### Unit and component tests
+
 ```bash
-npm test          # Vitest unit + component tests
-npm run test:e2e  # Playwright
+npm test
 ```
 
-The E2E command launches an isolated stack — a backend on port `8010`, native TCP
-on `8767`, Vite on `5274` — against the `sokvia_e2e` database. Safety guards
-refuse fixture operations unless `ENVIRONMENT=test` and the database name ends in
-`_e2e`. Independent browser contexts verify private conversation creation, live
-bidirectional messages, refresh persistence, and duplicate-free history. The media
-acceptance flow additionally uploads an image, video, document, and recorded voice
-message through WebSocket/TCP to real Cloudinary storage; verifies playback/range,
-refresh persistence, deletion consistency, and denial to an unrelated third user.
+Current coverage includes:
 
-> **WebRTC note:** camera and microphone access requires HTTPS when the app is not
-> served from `localhost`.
+- Authentication schemas and OTP input
+- Protected routes
+- New-chat discovery
+- Chat store reconciliation
+- WebSocket reconnection/behavior
+- WebRTC manager behavior
+- Media validation and successful pending-queue cleanup
+- Environment URL configuration
 
-## Related docs
+Latest verified result: **9 test files, 19 tests passed**.
 
-- [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md)
-- [`docs/FRONTEND_CONTRACT_ASSUMPTIONS.md`](docs/FRONTEND_CONTRACT_ASSUMPTIONS.md)
+### Typecheck and build
+
+```bash
+npm run typecheck
+npm run build
+```
+
+Both passed in the latest local verification.
+
+### Browser acceptance
+
+```bash
+npm run test:e2e
+```
+
+Playwright specifications cover public/auth flows, private messaging, media sharing,
+and calling. The harness starts an isolated API on `8010`, native TCP on `8767`, and
+Vite on `5274`, then uses a guarded MongoDB database ending in `_e2e`.
+
+The latest explicitly executed result was the real two-browser private-messaging flow:
+**1 passed**. It verified bidirectional WebSocket/TCP messaging, persistence, refresh,
+and duplicate prevention. Media/calling suites require their external services and
+browser fake-device configuration and must be reported separately when run.
+
+## Production build and deployment
+
+```bash
+npm run build
+```
+
+The deployable output is `dist/`.
+
+Recommended Vercel configuration:
+
+- Project root: `forntend`
+- Install command: `npm install`
+- Build command: `npm run build`
+- Output directory: `dist`
+- Framework preset: Vite
+- SPA rewrite: all application routes to `index.html`
+
+Production variables:
+
+```dotenv
+VITE_API_BASE_URL=https://sokviabackend.vercel.app/api/v1
+VITE_WS_URL=wss://sokviabackend.vercel.app/ws
+VITE_APP_NAME=Sokvia
+```
+
+After deployment, test more than the landing page: restore a session, open two browser
+contexts, confirm `connection.ready`, exchange messages, send each attachment type,
+refresh media, deny a third user, place audio/video calls, update a profile, and inspect
+the actual mobile viewport.
+
+## Current status and roadmap
+
+### Complete locally
+
+- Foundation, themes, routing, state, centralized API errors, and fallback screens
+- Full authentication and recovery UI
+- Direct messaging and realtime state
+- Socket media and voice notes
+- Core WebRTC calling surfaces
+- Contacts, call history, profile editor, settings, and group listing
+- Sokvia Control overview and protected resource routes
+- Responsive navigation and latest UI polish
+- Upload queue clears after confirmed successful transfer
+
+### Remaining
+
+- Full group creation/membership/ownership/settings workflow
+- Reply/edit/delete message UI and server mutations
+- Cursor controls, message search, and unread jump
+- Complete emoji picker
+- Advanced admin tables, drawers, mutations, reports, audit logs, and settings
+- Production TURN and physical cross-network device testing
+- Final Vercel redeployment and post-deployment acceptance for the newest changes
+
+The authoritative backend contracts are:
+
+- [API contract](../backend/docs/API_CONTRACT.md)
+- [Realtime event contract](../backend/docs/EVENT_CONTRACT.md)
+- [Media transfer protocol](../backend/docs/MEDIA_TRANSFER_PROTOCOL.md)
+- [WebRTC architecture](../backend/docs/WEBRTC_ARCHITECTURE.md)

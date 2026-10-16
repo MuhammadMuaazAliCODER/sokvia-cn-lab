@@ -56,7 +56,7 @@ forntend/
 │   │   ├── auth/       login, register, verify-email, forgot/reset password, OTP input
 │   │   ├── chat/       chat layout, chat page, new-chat dialog
 │   │   ├── admin/      Control layout, dashboard, resource pages
-│   │   ├── calls/      webrtc-manager
+│   │   ├── calls/      global controller, WebRTC manager, responsive call interface
 │   │   ├── media/      attachment composer/messages/gallery + voice recorder
 │   │   ├── errors/     error page (404 / 403 / 401 / unavailable / suspended)
 │   │   └── landing/    public landing page
@@ -105,6 +105,12 @@ backend proxy and are reacquired after refresh.
 Backend-dependent views never substitute production responses with mock data.
 When the backend is absent or a schema is unconfirmed, the UI reports that state
 explicitly (loading / empty / error components in `components/common/feedback.tsx`).
+
+One-to-one calls are initiated from a direct conversation. The global call layer stays
+mounted across authenticated navigation; WebSocket/TCP carries only authorized SDP,
+ICE, and lifecycle events while `RTCPeerConnection` carries audio/video. ICE servers
+come from authenticated backend configuration so TURN credentials are not bundled in
+the frontend.
 
 The authoritative contracts live in the backend:
 [`../backend/docs/API_CONTRACT.md`](../backend/docs/API_CONTRACT.md) and

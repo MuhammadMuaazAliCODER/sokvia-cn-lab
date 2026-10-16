@@ -92,6 +92,7 @@ All settings load from `backend/.env`. Key groups (see `.env.example` for every 
 | SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_STARTTLS`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` |
 | Cloudinary / media | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `MAX_UPLOAD_BYTES`, `MEDIA_CHUNK_BYTES`, `MEDIA_TRANSFER_TIMEOUT_SECONDS` |
 | Native TCP | `TCP_HOST`, `TCP_PORT` |
+| WebRTC | `WEBRTC_ICE_SERVERS`, `CALL_RING_TIMEOUT_SECONDS`, `CALL_MAX_PER_MINUTE` |
 
 `*` = required. `JWT_SECRET` and `OTP_HMAC_SECRET` must each be **two different
 random values of at least 32 characters**. When `ENVIRONMENT=production`, startup
@@ -114,6 +115,9 @@ REST base prefix: `/api/v1`. JSON uses `camelCase`. See
 **Media** — socket-mediated chat upload; `POST /media` for profile/group assets;
 authorized gallery, short-lived proxy access, ranged content streaming, and
 owner-only deletion under `/media`.
+
+**Calls** — authenticated `GET /calls/config`; call lifecycle, SDP, and ICE signaling
+through WebSocket/native TCP. WebRTC transports the actual audio/video media.
 
 **Admin** (`moderator`/`admin` only) — `GET /admin/overview`, `GET /admin/users`,
 `GET /admin/monitoring`; `/admin/groups`, `/reports`, `/audit-logs`, `/settings`

@@ -18,7 +18,7 @@ async def overview(_: StaffUser, db: Db) -> AdminOverviewOut:
         point = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(hours=hour)
         count = await db.messages.count_documents({"created_at": {"$gte": point, "$lt": point + timedelta(hours=1)}})
         activity.append(ActivityPoint(time=point.strftime("%H:%M"), messages=count, connections=tcp_server.active_connections))
-    return AdminOverviewOut(total_members=await db.users.count_documents({}), online_members=len(tcp_server.online_user_ids), active_connections=tcp_server.active_connections, active_conversations=await db.conversations.count_documents({}), groups=await db.conversations.count_documents({"kind": "group"}), messages_today=await db.messages.count_documents({"created_at": {"$gte": start}}), media_uploads=await db.attachments.count_documents({}), active_calls=await db.calls.count_documents({"ended_at": None}), activity=activity)
+    return AdminOverviewOut(total_members=await db.users.count_documents({}), online_members=len(tcp_server.online_user_ids), active_connections=tcp_server.active_connections, active_conversations=await db.conversations.count_documents({}), groups=await db.conversations.count_documents({"kind": "group"}), messages_today=await db.messages.count_documents({"created_at": {"$gte": start}}), media_uploads=await db.attachments.count_documents({}), active_calls=tcp_server.active_calls, activity=activity)
 
 
 @router.get("/users", response_model=CursorPage)

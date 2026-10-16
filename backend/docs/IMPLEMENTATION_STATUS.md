@@ -39,10 +39,28 @@
 - Real two-context browser acceptance against Atlas, Cloudinary, WebSocket, and the
   native TCP server, including unauthorized third-user denial.
 
-## Outside Phases 10 and 11
+## Phase 12 complete automated functionality
+
+- Server-authorized one-to-one audio/video call lifecycle over the existing
+  WebSocket-to-native-TCP signaling path.
+- Real `RTCPeerConnection` media transport with SDP offer/answer, trickle ICE, early
+  ICE buffering, configurable STUN/TURN, and connection-state monitoring.
+- Incoming, outgoing, connecting, active audio, active video, declined, missed,
+  disconnected, and failed call interfaces that remain mounted during navigation.
+- Mute, camera toggle, camera switching, audio-output selection where supported,
+  local preview, remote video, duration, accessible controls, and mobile safe areas.
+- Permission/device/network errors and deterministic cleanup of streams, tracks,
+  peer connections, timers, and signaling state.
+- Busy detection, unanswered timeout, simultaneous-call resolution, multi-session
+  answer selection, replay/duplicate protection, call rate limiting, and outsider
+  signal rejection.
+- Automated two-browser WebRTC audio/video track validation using Chromium fake
+  media devices. Physical two-device media quality/NAT testing remains pending.
+
+## Outside Phases 10, 11, and 12
 
 - Group-chat workflows.
-- Complete incoming/active WebRTC call UI and TURN deployment.
+- Production TURN deployment and physical cross-network call validation.
 - Remaining admin mutations, reports, audit-log workflows, and operational settings.
 
 Physical four-device/LAN testing has not been performed; automated browser/native

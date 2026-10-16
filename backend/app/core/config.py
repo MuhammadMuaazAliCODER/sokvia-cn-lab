@@ -1,4 +1,5 @@
 from functools import lru_cache
+from typing import Any
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,6 +35,12 @@ class Settings(BaseSettings):
     cloudinary_upload_timeout_seconds: int = 60
     tcp_host: str = "127.0.0.1"
     tcp_port: int = 8766
+    webrtc_ice_servers: list[dict[str, Any]] = Field(
+        default_factory=lambda: [{"urls": ["stun:stun.l.google.com:19302"]}],
+        validation_alias="WEBRTC_ICE_SERVERS",
+    )
+    call_ring_timeout_seconds: int = 30
+    call_max_per_minute: int = 5
     otp_expiry_minutes: int = 10
     otp_resend_seconds: int = 60
     otp_max_attempts: int = 5
@@ -43,6 +50,13 @@ class Settings(BaseSettings):
     def validate_secret(cls, value: str) -> str:
         if len(value) < 32:
             raise ValueError("JWT_SECRET must contain at least 32 characters")
+        return value
+
+    @field_validator("call_ring_timeout_seconds")
+    @classmethod
+    def validate_call_timeout(cls, value: int) -> int:
+        if not 10 <= value <= 120:
+            raise ValueError("CALL_RING_TIMEOUT_SECONDS must be between 10 and 120")
         return value
 
     @model_validator(mode="after")

@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.core.security import hash_password
 from app.services.media import MediaConfigurationError, media_service
 
-USER_IDS = ("e2e-user-a", "e2e-user-b", "e2e-user-c", "e2e-user-d", "e2e-user-e", "e2e-user-f")
+USER_IDS = tuple(f"e2e-user-{letter}" for letter in "abcdefghi")
 PASSWORD = "SokviaE2E1!"
 
 
@@ -52,24 +52,24 @@ def cleanup(database) -> None:
             print(f"Warning: could not delete E2E Cloudinary asset {attachment.get('_id')}: {type(exc).__name__}")
     if media_service.configured:
         for category in ("chat", "voice"):
-            for user_id in USER_IDS:
-                prefix = f"sokvia/{category}/{user_id}/"
-                for resource_type in ("image", "video", "raw"):
-                    try:
-                        result = cloudinary.api.resources(
-                            type="authenticated", resource_type=resource_type,
-                            prefix=prefix, max_results=500,
-                        )
-                        for resource in result.get("resources", []):
-                            media_service.delete_sync(resource["public_id"], resource_type)
-                    except (CloudinaryError, MediaConfigurationError, KeyError) as exc:
-                        print(f"Warning: could not sweep E2E Cloudinary prefix {prefix}: {type(exc).__name__}")
+            prefix = f"sokvia/{category}/e2e-user-"
+            for resource_type in ("image", "video", "raw"):
+                try:
+                    result = cloudinary.api.resources(
+                        type="authenticated", resource_type=resource_type,
+                        prefix=prefix, max_results=500,
+                    )
+                    for resource in result.get("resources", []):
+                        media_service.delete_sync(resource["public_id"], resource_type)
+                except (CloudinaryError, MediaConfigurationError, KeyError) as exc:
+                    print(f"Warning: could not sweep E2E Cloudinary prefix {prefix}: {type(exc).__name__}")
     database.attachments.delete_many({
         "$or": [
             {"conversation_id": {"$in": conversation_ids}},
             {"owner_id": {"$in": USER_IDS}},
         ]
     })
+    database.calls.delete_many({"participants": {"$in": USER_IDS}})
     database.message_receipts.delete_many({"message_id": {"$in": message_ids}})
     database.messages.delete_many({"conversation_id": {"$in": conversation_ids}})
     database.conversation_members.delete_many({"conversation_id": {"$in": conversation_ids}})
@@ -99,7 +99,7 @@ def seed(database) -> None:
                 "last_seen": None,
                 "created_at": now,
             }
-            for user_id, letter in zip(USER_IDS, ("a", "b", "c", "d", "e", "f"), strict=True)
+            for user_id, letter in zip(USER_IDS, "abcdefghi", strict=True)
         ]
     )
 

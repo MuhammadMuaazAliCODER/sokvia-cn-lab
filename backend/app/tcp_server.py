@@ -147,6 +147,20 @@ class FileTransfer:
     finalizing: bool = False
 
 
+@dataclass
+class CallSession:
+    call_id: str
+    conversation_id: str
+    caller_id: str
+    callee_id: str
+    caller_session_id: str
+    kind: str
+    state: str = "ringing"
+    callee_session_id: str | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    updated_monotonic: float = field(default_factory=time.monotonic)
+
+
 class SokviaTcpServer:
     """Explicit native socket server with one worker thread per TCP client."""
 
@@ -163,6 +177,12 @@ class SokviaTcpServer:
         self.transfer_lock = threading.RLock()
         self.transfers: dict[str, FileTransfer] = {}
         self.transfer_cleanup_thread: threading.Thread | None = None
+        self.call_cleanup_thread: threading.Thread | None = None
+        self.call_lock = threading.RLock()
+        self.calls: dict[str, CallSession] = {}
+        self.active_call_by_user: dict[str, str] = {}
+        self.recent_call_ids: dict[str, float] = {}
+        self.call_attempts: dict[str, list[float]] = {}
         self.stop_event = threading.Event()
         self.started_at = datetime.now(UTC)
         self.messages_processed = 0
@@ -208,6 +228,10 @@ class SokviaTcpServer:
             target=self._transfer_cleanup_loop, name="sokvia-transfer-cleanup", daemon=True,
         )
         self.transfer_cleanup_thread.start()
+        self.call_cleanup_thread = threading.Thread(
+            target=self._call_cleanup_loop, name="sokvia-call-cleanup", daemon=True,
+        )
+        self.call_cleanup_thread.start()
 
     def serve_forever(self) -> None:
         self.start()
@@ -301,6 +325,7 @@ class SokviaTcpServer:
 
     def _unregister(self, connection: ClientConnection) -> bool:
         self._cancel_session_transfers(connection.session_id)
+        self._disconnect_session_calls(connection)
         connection.close()
         with self.registry_lock:
             sessions = self.connections.get(connection.user_id)
@@ -331,8 +356,8 @@ class SokviaTcpServer:
             self._file_complete(connection, event.get("payload") or {}, correlation)
         elif event_type == "file.cancel":
             self._file_cancel(connection, event.get("payload") or {}, correlation)
-        elif event_type in {"call.offer", "call.answer", "call.ice", "call.end"}:
-            self._relay_call(connection, event_type, event.get("payload") or {}, correlation)
+        elif event_type.startswith("call."):
+            self._process_call(connection, event_type, event.get("payload") or {}, correlation)
         else:
             connection.send(
                 envelope("error", {"code": "UNSUPPORTED_EVENT", "message": "Unsupported event"}, correlation)
@@ -706,19 +731,358 @@ class SokviaTcpServer:
             envelope("conversation.notified", {"conversationId": conversation_id}, correlation)
         )
 
-    def _relay_call(
+    def _process_call(
         self,
         connection: ClientConnection,
         event_type: str,
         payload: dict[str, Any],
         correlation: str | None,
     ) -> None:
-        target = str(payload.get("targetUserId", ""))
-        if not target:
-            connection.send(envelope("error", {"code": "TARGET_REQUIRED"}, correlation))
+        handlers = {
+            "call.offer": self._call_offer,
+            "call.answer": self._call_answer,
+            "call.ice": self._call_ice,
+            "call.reject": self._call_reject,
+            "call.cancel": self._call_cancel,
+            "call.end": self._call_end,
+            "call.connected": self._call_connected,
+            "call.failed": self._call_failed,
+        }
+        handler = handlers.get(event_type)
+        if not handler:
+            self._call_error(connection, str(payload.get("callId", "")), "UNSUPPORTED_CALL_EVENT", correlation)
             return
-        clean_payload = {**payload, "senderId": connection.user_id}
-        self._route_to_users({target}, envelope(event_type, clean_payload, correlation))
+        handler(connection, payload, correlation)
+
+    @staticmethod
+    def _valid_sdp(value: Any, expected_type: str) -> bool:
+        return (
+            isinstance(value, dict)
+            and value.get("type") == expected_type
+            and isinstance(value.get("sdp"), str)
+            and 0 < len(value["sdp"]) <= 200_000
+        )
+
+    def _call_offer(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        call_id = str(payload.get("callId", ""))
+        conversation_id = str(payload.get("conversationId", ""))
+        target = str(payload.get("targetUserId", ""))
+        kind = str(payload.get("kind", ""))
+        sdp = payload.get("sdp")
+        try:
+            UUID(call_id)
+        except ValueError:
+            self._call_error(connection, call_id, "INVALID_CALL", correlation)
+            return
+        conversation = self.database.conversations.find_one(
+            {"_id": conversation_id, "kind": "direct"}
+        )
+        members = self._member_ids(conversation_id) if conversation else set()
+        if (
+            target == connection.user_id
+            or members != {connection.user_id, target}
+            or kind not in {"audio", "video"}
+            or not self._valid_sdp(sdp, "offer")
+        ):
+            self._call_error(connection, call_id, "CALL_NOT_ALLOWED", correlation)
+            return
+        with self.registry_lock:
+            target_online = bool(self.connections.get(target))
+        if not target_online:
+            self._call_error(connection, call_id, "USER_UNAVAILABLE", correlation)
+            return
+        now = time.monotonic()
+        with self.call_lock:
+            attempts = [stamp for stamp in self.call_attempts.get(connection.user_id, []) if now - stamp < 60]
+            if len(attempts) >= settings.call_max_per_minute:
+                self.call_attempts[connection.user_id] = attempts
+                self._call_error(connection, call_id, "CALL_RATE_LIMITED", correlation)
+                return
+            attempts.append(now)
+            self.call_attempts[connection.user_id] = attempts
+            self.recent_call_ids = {
+                item: stamp for item, stamp in self.recent_call_ids.items() if now - stamp < 300
+            }
+            if call_id in self.calls or call_id in self.recent_call_ids:
+                self._call_error(connection, call_id, "STALE_CALL", correlation)
+                return
+            if connection.user_id in self.active_call_by_user or target in self.active_call_by_user:
+                self._call_error(connection, call_id, "USER_BUSY", correlation)
+                return
+            call = CallSession(
+                call_id=call_id,
+                conversation_id=conversation_id,
+                caller_id=connection.user_id,
+                callee_id=target,
+                caller_session_id=connection.session_id,
+                kind=kind,
+            )
+            self.calls[call_id] = call
+            self.active_call_by_user[connection.user_id] = call_id
+            self.active_call_by_user[target] = call_id
+        document = {
+            "_id": call_id,
+            "conversation_id": conversation_id,
+            "participants": [connection.user_id, target],
+            "caller_id": connection.user_id,
+            "callee_id": target,
+            "kind": kind,
+            "state": "ringing",
+            "started_at": call.created_at,
+            "answered_at": None,
+            "ended_at": None,
+            "outcome": None,
+        }
+        try:
+            self.database.calls.insert_one(document)
+        except PyMongoError:
+            with self.call_lock:
+                self._remove_call_locked(call)
+            self._call_error(connection, call_id, "CALL_SERVICE_UNAVAILABLE", correlation)
+            return
+        common = {
+            "callId": call_id, "conversationId": conversation_id, "kind": kind,
+            "callerId": connection.user_id, "calleeId": target,
+        }
+        connection.send(envelope("call.ringing", common, correlation))
+        caller = self.database.users.find_one(
+            {"_id": connection.user_id}, {"display_name": 1, "avatar_url": 1}
+        ) or {}
+        self._route_to_users(
+            {target}, envelope("call.incoming", {
+                **common,
+                "callerName": caller.get("display_name", "Sokvia user"),
+                "callerAvatarUrl": caller.get("avatar_url"),
+                "sdp": sdp,
+            }, correlation)
+        )
+
+    def _call_answer(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        call_id = str(payload.get("callId", ""))
+        sdp = payload.get("sdp")
+        with self.call_lock:
+            call = self.calls.get(call_id)
+            if (
+                not call or call.state != "ringing" or connection.user_id != call.callee_id
+                or not self._valid_sdp(sdp, "answer")
+            ):
+                self._call_error(connection, call_id, "CALL_NOT_ANSWERABLE", correlation)
+                return
+            call.state = "connecting"
+            call.callee_session_id = connection.session_id
+            call.updated_monotonic = time.monotonic()
+        now = datetime.now(UTC)
+        try:
+            self.database.calls.update_one(
+                {"_id": call_id, "ended_at": None},
+                {"$set": {"state": "connecting", "answered_at": now}},
+            )
+        except PyMongoError:
+            self._finish_call(call, "failed", "call.failed", correlation)
+            return
+        response = {
+            "callId": call_id, "sdp": sdp, "senderId": connection.user_id,
+            "kind": call.kind,
+        }
+        self._route_to_session(call.caller_session_id, envelope("call.answer", response, correlation))
+        self._route_to_user_except_session(
+            call.callee_id, connection.session_id,
+            envelope("call.taken", {"callId": call_id}, correlation),
+        )
+
+    def _call_ice(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        call_id = str(payload.get("callId", ""))
+        candidate = payload.get("candidate")
+        if (
+            not isinstance(candidate, dict)
+            or not isinstance(candidate.get("candidate"), str)
+            or len(candidate["candidate"]) > 8_192
+        ):
+            self._call_error(connection, call_id, "INVALID_ICE", correlation)
+            return
+        with self.call_lock:
+            call = self.calls.get(call_id)
+            if not call or not self._connection_owns_call(call, connection):
+                self._call_error(connection, call_id, "CALL_NOT_ALLOWED", correlation)
+                return
+            outgoing = envelope(
+                "call.ice", {"callId": call_id, "candidate": candidate, "senderId": connection.user_id},
+                correlation,
+            )
+            if connection.user_id == call.caller_id:
+                target_session = call.callee_session_id
+                target_user = call.callee_id
+            else:
+                target_session = call.caller_session_id
+                target_user = call.caller_id
+        if target_session:
+            self._route_to_session(target_session, outgoing)
+        else:
+            self._route_to_users({target_user}, outgoing)
+
+    def _call_reject(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        call_id = str(payload.get("callId", ""))
+        with self.call_lock:
+            call = self.calls.get(call_id)
+            if not call or call.state != "ringing" or connection.user_id != call.callee_id:
+                self._call_error(connection, call_id, "CALL_NOT_REJECTABLE", correlation)
+                return
+        self._finish_call(call, "declined", "call.declined", correlation)
+
+    def _call_cancel(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        call_id = str(payload.get("callId", ""))
+        with self.call_lock:
+            call = self.calls.get(call_id)
+            if (
+                not call or connection.user_id != call.caller_id
+                or connection.session_id != call.caller_session_id
+                or call.state not in {"ringing", "connecting"}
+            ):
+                self._call_error(connection, call_id, "CALL_NOT_CANCELLABLE", correlation)
+                return
+        self._finish_call(call, "cancelled", "call.ended", correlation)
+
+    def _call_end(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        call_id = str(payload.get("callId", ""))
+        with self.call_lock:
+            call = self.calls.get(call_id)
+            if not call or not self._connection_owns_call(call, connection):
+                self._call_error(connection, call_id, "CALL_NOT_ALLOWED", correlation)
+                return
+        self._finish_call(call, "ended", "call.ended", correlation)
+
+    def _call_connected(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        call_id = str(payload.get("callId", ""))
+        with self.call_lock:
+            call = self.calls.get(call_id)
+            if not call or not self._connection_owns_call(call, connection):
+                self._call_error(connection, call_id, "CALL_NOT_ALLOWED", correlation)
+                return
+            if call.state == "connected":
+                return
+            if call.state != "connecting":
+                self._call_error(connection, call_id, "CALL_NOT_CONNECTING", correlation)
+                return
+            call.state = "connected"
+            call.updated_monotonic = time.monotonic()
+        try:
+            self.database.calls.update_one(
+                {"_id": call_id, "ended_at": None}, {"$set": {"state": "connected"}}
+            )
+        except PyMongoError:
+            self._finish_call(call, "failed", "call.failed", correlation)
+            return
+        self._route_to_users(
+            {call.caller_id, call.callee_id},
+            envelope("call.connected", {"callId": call_id}, correlation),
+        )
+
+    def _call_failed(
+        self, connection: ClientConnection, payload: dict[str, Any], correlation: str | None,
+    ) -> None:
+        call_id = str(payload.get("callId", ""))
+        with self.call_lock:
+            call = self.calls.get(call_id)
+            if not call or not self._connection_owns_call(call, connection):
+                self._call_error(connection, call_id, "CALL_NOT_ALLOWED", correlation)
+                return
+        self._finish_call(call, "failed", "call.failed", correlation)
+
+    def _connection_owns_call(self, call: CallSession, connection: ClientConnection) -> bool:
+        return (
+            connection.user_id == call.caller_id
+            and connection.session_id == call.caller_session_id
+        ) or (
+            connection.user_id == call.callee_id
+            and connection.session_id == call.callee_session_id
+        )
+
+    def _finish_call(
+        self, call: CallSession, outcome: str, event_type: str, correlation: str | None = None,
+    ) -> None:
+        with self.call_lock:
+            if self.calls.get(call.call_id) is not call:
+                return
+            self._remove_call_locked(call)
+        ended_at = datetime.now(UTC)
+        try:
+            self.database.calls.update_one(
+                {"_id": call.call_id, "ended_at": None},
+                {"$set": {"state": "ended", "outcome": outcome, "ended_at": ended_at}},
+            )
+        except PyMongoError:
+            pass
+        payload = {"callId": call.call_id, "reason": outcome}
+        self._route_to_users(
+            {call.caller_id, call.callee_id}, envelope(event_type, payload, correlation)
+        )
+
+    def _remove_call_locked(self, call: CallSession) -> None:
+        self.calls.pop(call.call_id, None)
+        if self.active_call_by_user.get(call.caller_id) == call.call_id:
+            self.active_call_by_user.pop(call.caller_id, None)
+        if self.active_call_by_user.get(call.callee_id) == call.call_id:
+            self.active_call_by_user.pop(call.callee_id, None)
+        self.recent_call_ids[call.call_id] = time.monotonic()
+
+    def _disconnect_session_calls(self, connection: ClientConnection) -> None:
+        with self.call_lock:
+            affected = [
+                call for call in self.calls.values()
+                if call.caller_session_id == connection.session_id
+                or call.callee_session_id == connection.session_id
+            ]
+        for call in affected:
+            self._finish_call(call, "disconnected", "call.ended")
+
+    def _call_cleanup_loop(self) -> None:
+        while not self.stop_event.wait(1):
+            cutoff = time.monotonic() - settings.call_ring_timeout_seconds
+            with self.call_lock:
+                expired = [
+                    call for call in self.calls.values()
+                    if call.state == "ringing" and call.updated_monotonic < cutoff
+                ]
+            for call in expired:
+                self._finish_call(call, "missed", "call.missed")
+
+    def _call_error(
+        self, connection: ClientConnection, call_id: str, code: str,
+        correlation: str | None = None,
+    ) -> None:
+        connection.send(envelope("call.error", {"callId": call_id, "code": code}, correlation))
+
+    def _route_to_session(self, session_id: str, event: dict[str, Any]) -> int:
+        with self.registry_lock:
+            targets = [
+                connection for sessions in self.connections.values() for connection in sessions
+                if connection.session_id == session_id
+            ]
+        return self._send_to_connections(targets, event)
+
+    def _route_to_user_except_session(
+        self, user_id: str, excluded_session_id: str, event: dict[str, Any],
+    ) -> int:
+        with self.registry_lock:
+            targets = [
+                connection for connection in self.connections.get(user_id, set())
+                if connection.session_id != excluded_session_id
+            ]
+        return self._send_to_connections(targets, event)
 
     def _broadcast_presence(
         self,
@@ -747,6 +1111,11 @@ class SokviaTcpServer:
                 for user_id in user_ids
                 for connection in self.connections.get(user_id, set())
             ]
+        return self._send_to_connections(targets, event)
+
+    def _send_to_connections(
+        self, targets: list[ClientConnection], event: dict[str, Any],
+    ) -> int:
         delivered = 0
         failed: list[ClientConnection] = []
         for connection in targets:
@@ -805,6 +1174,11 @@ class SokviaTcpServer:
             return sum(len(items) for items in self.connections.values())
 
     @property
+    def active_calls(self) -> int:
+        with self.call_lock:
+            return len(self.calls)
+
+    @property
     def online_user_ids(self) -> set[str]:
         with self.registry_lock:
             return set(self.connections)
@@ -824,10 +1198,16 @@ class SokviaTcpServer:
         if self.transfer_cleanup_thread and self.transfer_cleanup_thread is not threading.current_thread():
             self.transfer_cleanup_thread.join(timeout=2)
         self.transfer_cleanup_thread = None
+        if self.call_cleanup_thread and self.call_cleanup_thread is not threading.current_thread():
+            self.call_cleanup_thread.join(timeout=2)
+        self.call_cleanup_thread = None
         with self.transfer_lock:
             for transfer in list(self.transfers.values()):
                 if not transfer.finalizing:
                     self._abort_transfer_locked(transfer)
+        with self.call_lock:
+            self.calls.clear()
+            self.active_call_by_user.clear()
         if self.mongo_client:
             self.mongo_client.close()
             self.mongo_client = None

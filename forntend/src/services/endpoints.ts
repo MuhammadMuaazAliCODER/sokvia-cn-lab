@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { AdminOverview, Attachment, Conversation, CursorPage, DiscoverableUser, LoginInput, Message, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
+import type { AdminOverview, Attachment, CallConfig, Conversation, CursorPage, DiscoverableUser, LoginInput, Message, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
 
 export const authService = {
   login: (input: LoginInput) => api.post<SessionResponse>('/auth/login', input).then((r) => r.data),
@@ -28,5 +28,8 @@ export const mediaService = {
 export const userService = {
   me: () => api.get<User>('/users/me').then((r) => r.data),
   search: (query: string, cursor?: string) => api.get<CursorPage<DiscoverableUser>>('/users/search', { params: { q: query, cursor } }).then((r) => r.data),
+};
+export const callService = {
+  config: () => api.get<CallConfig>('/calls/config').then((response) => response.data),
 };
 export const adminService = { overview: () => api.get<AdminOverview>('/admin/overview').then((r) => r.data) };

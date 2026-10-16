@@ -83,6 +83,28 @@ export interface WsEnvelope<T = unknown> {
   payload: T;
 }
 
+export type CallKind = 'audio' | 'video';
+export type CallStatus = 'idle' | 'outgoing' | 'ringing' | 'connecting' | 'connected' | 'ended';
+export interface IceServerConfig {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+export interface CallConfig {
+  iceServers: IceServerConfig[];
+  ringTimeoutSeconds: number;
+}
+export interface IncomingCallPayload {
+  callId: string;
+  conversationId: string;
+  kind: CallKind;
+  callerId: string;
+  calleeId: string;
+  callerName: string;
+  callerAvatarUrl?: string;
+  sdp: RTCSessionDescriptionInit;
+}
+
 export interface AdminOverview {
   totalMembers: number;
   onlineMembers: number;

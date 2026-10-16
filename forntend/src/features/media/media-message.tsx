@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { Download, FileArchive, FileText, Image as ImageIcon, LoaderCircle, Maximize2, Minus, Plus, X } from 'lucide-react';
-import { useState } from 'react';
+import { Download, FileArchive, FileText, Image as ImageIcon, LoaderCircle, Maximize2, Minus, Pause, Play, Plus, Volume2, X } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { Button } from '../../components/ui/button';
 import { toApiProblem } from '../../services/api';
 import { mediaService } from '../../services/endpoints';
@@ -15,9 +15,25 @@ export function MediaMessage({ attachment }: { attachment: Attachment }) {
   if (access.isError || !url) return <div className="rounded-xl border border-[color-mix(in_srgb,var(--danger)_35%,transparent)] p-3 text-xs"><p className="font-semibold text-[var(--danger)]">Media unavailable</p><p className="mt-1 opacity-70">{access.isError?toApiProblem(access.error).message:'No secure media URL was returned.'}</p><button className="mt-2 font-semibold underline" onClick={()=>void access.refetch()}>Try again</button></div>;
   if(attachment.contentType.startsWith('image/'))return <><button onClick={()=>setViewer(true)} className="group relative block overflow-hidden rounded-xl" aria-label={`Open ${attachment.originalName}`}><img src={url} alt={attachment.originalName} loading="lazy" className="max-h-80 w-full min-w-48 object-cover"/><span className="absolute right-2 top-2 grid size-8 place-items-center rounded-full bg-black/55 text-white opacity-0 transition group-hover:opacity-100"><Maximize2 className="size-4"/></span></button>{viewer&&<ImageViewer url={url} name={attachment.originalName} onClose={()=>setViewer(false)}/>}</>;
   if(attachment.contentType.startsWith('video/'))return <div className="min-w-64"><video src={url} controls preload="metadata" className="max-h-80 w-full rounded-xl bg-black"/><Meta attachment={attachment} url={url}/></div>;
-  if(attachment.contentType.startsWith('audio/'))return <div className="min-w-64 rounded-xl border border-black/10 bg-black/5 p-3"><p className="mb-2 text-xs font-semibold">Voice message {attachment.duration?`· ${formatDuration(attachment.duration)}`:''}</p><audio src={url} controls preload="metadata" className="h-10 w-full"/></div>;
+  if(attachment.contentType.startsWith('audio/'))return <VoicePlayer attachment={attachment} url={url}/>;
   const Icon=attachment.contentType==='application/zip'?FileArchive:FileText;
   return <div className="flex min-w-64 items-center gap-3 rounded-xl border border-black/10 bg-black/5 p-3"><span className="grid size-11 shrink-0 place-items-center rounded-xl bg-black/10"><Icon className="size-5"/></span><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{attachment.originalName}</p><p className="mt-1 text-[10px] opacity-65">{formatBytes(attachment.bytes)}</p></div><a href={url} target="_blank" rel="noreferrer" download={attachment.originalName} className="grid size-9 place-items-center rounded-xl hover:bg-black/10" aria-label={`Download ${attachment.originalName}`}><Download className="size-4"/></a></div>;
+}
+
+function VoicePlayer({attachment,url}:{attachment:Attachment;url:string}) {
+  const audioRef=useRef<HTMLAudioElement>(null);
+  const [playing,setPlaying]=useState(false);
+  const [current,setCurrent]=useState(0);
+  const [mediaDuration,setMediaDuration]=useState(0);
+  const [error,setError]=useState('');
+  const duration=Number.isFinite(mediaDuration)&&mediaDuration>0?mediaDuration:attachment.duration||0;
+  const toggle=async()=>{
+    const audio=audioRef.current;if(!audio)return;
+    try{if(audio.paused){await audio.play();setPlaying(true);}else{audio.pause();setPlaying(false);}setError('');}
+    catch{setPlaying(false);setError('Voice message could not be played. Try again.');}
+  };
+  const seek=(value:number)=>{const audio=audioRef.current;if(!audio)return;audio.currentTime=value;setCurrent(value);};
+  return <div className="min-w-64 rounded-xl border border-black/10 bg-black/5 p-3"><p className="mb-2 text-xs font-semibold">Voice message · {formatDuration(duration)}</p><div className="flex items-center gap-2 rounded-full bg-black/60 p-2 text-white"><button onClick={()=>void toggle()} className="grid size-8 shrink-0 place-items-center rounded-full hover:bg-white/10" aria-label={playing?'Pause voice message':'Play voice message'}>{playing?<Pause className="size-4"/>:<Play className="size-4 fill-current"/>}</button><span className="w-9 text-center text-xs tabular-nums">{formatDuration(current)}</span><input type="range" min="0" max={Math.max(duration,.1)} step="0.05" value={Math.min(current,Math.max(duration,.1))} onChange={(event)=>seek(Number(event.target.value))} className="h-1 min-w-20 flex-1 accent-[var(--brand)]" aria-label="Voice message position"/><span className="w-9 text-center text-xs tabular-nums">{formatDuration(duration)}</span><Volume2 className="size-4 shrink-0" aria-hidden="true"/></div><audio ref={audioRef} src={url} preload="metadata" onLoadedMetadata={(event)=>{const value=event.currentTarget.duration;if(Number.isFinite(value)&&value>0)setMediaDuration(value)}} onDurationChange={(event)=>{const value=event.currentTarget.duration;if(Number.isFinite(value)&&value>0)setMediaDuration(value)}} onTimeUpdate={(event)=>setCurrent(event.currentTarget.currentTime)} onPause={()=>setPlaying(false)} onPlay={()=>setPlaying(true)} onEnded={()=>{setPlaying(false);setCurrent(0)}} onError={()=>setError('Voice message could not be loaded.')}/>{error&&<p className="mt-2 text-[10px] text-[var(--danger)]" role="alert">{error}</p>}</div>;
 }
 
 function Meta({attachment,url}:{attachment:Attachment;url:string}){return <div className="mt-2 flex items-center justify-between gap-3 text-[10px] opacity-65"><span>{attachment.duration?formatDuration(attachment.duration):formatBytes(attachment.bytes)}</span><a href={url} target="_blank" rel="noreferrer" download={attachment.originalName} className="inline-flex items-center gap-1 font-semibold"><Download className="size-3"/>Download</a></div>}

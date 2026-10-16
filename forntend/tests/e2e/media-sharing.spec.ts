@@ -12,7 +12,11 @@ test('private image, document and voice messages use the socket media path',asyn
     await pageA.getByRole('button',{name:'Start a new chat'}).click();await pageA.getByLabel('Search Sokvia members').fill('e2e_user_e');await pageA.getByRole('button',{name:/E2E User E/}).click();await expect(pageB.getByRole('button',{name:/E2E User D/})).toBeVisible();await pageB.getByRole('button',{name:/E2E User D/}).click();
 
     await pageA.locator('input[type=file]').setInputFiles({name:'phase11.png',mimeType:'image/png',buffer:png});
-    await expect(pageA.getByText('phase11.png')).toBeVisible();await pageA.getByRole('button',{name:'Send files'}).click();
+    await expect(pageA.getByText('phase11.png')).toBeVisible();
+    const localImagePreview=pageA.getByRole('region',{name:'Selected attachments'}).locator('img');
+    await expect(localImagePreview).toBeVisible();
+    await expect.poll(()=>localImagePreview.evaluate(image=>(image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    await pageA.getByRole('button',{name:'Send files'}).click();
     await expect(pageB.getByRole('img',{name:'phase11.png'})).toBeVisible({timeout:30_000});
     await pageB.getByRole('button',{name:'Open phase11.png'}).click();await expect(pageB.getByRole('dialog',{name:'Viewing phase11.png'})).toBeVisible();await pageB.getByRole('button',{name:'Close image viewer'}).click();
 

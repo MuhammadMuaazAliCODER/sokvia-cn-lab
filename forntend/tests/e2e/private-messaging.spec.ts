@@ -39,6 +39,19 @@ test('two verified users exchange persistent private messages without duplicates
     const conversation = await (await conversationResponse).json() as { id: string };
     await expect(pageA.getByRole('heading', { name: 'E2E User B' })).toBeVisible();
 
+    const composer = pageA.getByPlaceholder('Write a message…');
+    const logoutButton = pageA.getByRole('button', { name: 'Log out' });
+    await expect(composer).toBeVisible();
+    await expect(logoutButton).toBeVisible();
+    const viewport = pageA.viewportSize();
+    const composerBox = await composer.boundingBox();
+    const logoutBox = await logoutButton.boundingBox();
+    expect(viewport).not.toBeNull();
+    expect(composerBox).not.toBeNull();
+    expect(logoutBox).not.toBeNull();
+    expect(composerBox!.y + composerBox!.height).toBeLessThanOrEqual(viewport!.height);
+    expect(logoutBox!.y + logoutBox!.height).toBeLessThanOrEqual(viewport!.height);
+
     await expect(pageB.getByRole('button', { name: /E2E User A/ })).toBeVisible({ timeout: 10_000 });
     await pageB.getByRole('button', { name: /E2E User A/ }).click();
 

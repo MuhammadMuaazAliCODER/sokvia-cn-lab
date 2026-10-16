@@ -65,6 +65,14 @@ All endpoints require `moderator` or `admin`.
 - `DELETE /media/{id}` is owner-only. Cloudinary deletion must succeed before the
   database is marked deleted; history and gallery responses no longer expose it.
 
+## Calls
+
+- `GET /calls/config` requires an authenticated session and returns the server-managed
+  ICE server list plus the ringing timeout. TURN credentials, when configured, are
+  delivered only to authenticated clients and are never committed to frontend code.
+- Call lifecycle operations use the authenticated WebSocket/native-TCP event contract;
+  audio and video bytes travel only through WebRTC.
+
 ## Errors
 
 FastAPI errors use `{ "detail": string | validation[] }` and appropriate HTTP status codes. A missing membership returns 404 to avoid disclosing private conversation existence.

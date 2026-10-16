@@ -1,23 +1,104 @@
 import { Bell, ContactRound, LogOut, MessageCircle, Phone, Settings, Sparkles, UsersRound } from 'lucide-react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { Brand } from '../../components/common/brand';
 import { Button } from '../../components/ui/button';
+import { cn, initials } from '../../lib/utils';
 import { authService } from '../../services/endpoints';
 import { websocketManager } from '../../services/websocket-manager';
 import { useAuthStore } from '../../stores/auth-store';
 import { useChatStore } from '../../stores/chat-store';
-import { cn, initials } from '../../lib/utils';
 
-const nav = [{to:'/app',label:'Chats',icon:MessageCircle,end:true},{to:'/app/groups',label:'Groups',icon:UsersRound},{to:'/app/calls',label:'Calls',icon:Phone},{to:'/app/contacts',label:'Contacts',icon:ContactRound}];
+const nav = [
+  { to: '/app', label: 'Chats', icon: MessageCircle, end: true },
+  { to: '/app/groups', label: 'Groups', icon: UsersRound },
+  { to: '/app/calls', label: 'Calls', icon: Phone },
+  { to: '/app/contacts', label: 'Contacts', icon: ContactRound },
+];
+
 export function ChatLayout() {
-  const user=useAuthStore(s=>s.user)!; const clearSession=useAuthStore(s=>s.clearSession); const reset=useChatStore(s=>s.reset); const connection=useChatStore(s=>s.connectionStatus); const navigate=useNavigate(); const location=useLocation();
-  const logout=async()=>{try{await authService.logout();}finally{websocketManager.disconnect();reset();clearSession();navigate('/login',{replace:true});}};
-  return <div className="h-dvh overflow-hidden bg-[var(--shell)] md:p-3"><div className="mx-auto grid h-full max-w-[1900px] overflow-hidden md:grid-cols-[92px_1fr] md:rounded-[28px] md:border md:border-[var(--border)] md:shadow-[var(--shadow)]">
-    <aside className="hidden flex-col items-center border-r border-[var(--border)] bg-[var(--rail)] py-4 md:flex"><Brand compact/><nav className="mt-7 flex flex-1 flex-col gap-2" aria-label="Application">{nav.map(({to,label,icon:Icon,end})=><NavLink key={to} to={to} end={end} title={label} className={({isActive})=>cn('flex w-[68px] flex-col items-center gap-1.5 rounded-2xl py-2.5 text-[10px] font-medium text-[var(--muted)] transition hover:bg-[var(--panel-2)] hover:text-[var(--text)]',isActive&&'bg-[color-mix(in_srgb,var(--brand)_12%,transparent)] text-[var(--brand)]')}><Icon className="size-[19px]"/><span>{label}</span></NavLink>)}</nav><div className="flex flex-col items-center gap-2"><NavLink to="/app/settings" aria-label="Settings" className="grid size-10 place-items-center rounded-2xl muted hover:bg-[var(--panel-2)]"><Settings className="size-[18px]"/></NavLink><button onClick={logout} aria-label="Log out" className="grid size-10 place-items-center rounded-2xl text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]"><LogOut className="size-[18px]"/></button><NavLink to="/app/profile" aria-label="Profile" title={user.displayName} className="relative mt-1 grid size-11 place-items-center rounded-[17px] bg-[var(--violet)] text-xs font-bold text-white ring-2 ring-[var(--border)]">{initials(user.displayName)}<span className={cn('absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-[var(--rail)]',connection==='connected'?'bg-[var(--brand)]':'bg-amber-400')}/></NavLink></div></aside>
-    <div className="relative min-w-0"><header className="flex h-16 items-center justify-between border-b border-[var(--border)] bg-[var(--panel)] px-4 md:hidden"><Brand/><div className="flex items-center gap-2"><span className={cn('size-2 rounded-full',connection==='connected'?'bg-[var(--brand)]':'bg-amber-400')} aria-label={`Connection ${connection}`}/><Button variant="ghost" className="size-10 p-0" aria-label="Notifications"><Bell className="size-5"/></Button></div></header><Outlet/><nav className="absolute inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_95%,transparent)] backdrop-blur md:hidden" aria-label="Mobile navigation">{nav.map(({to,label,icon:Icon,end})=><NavLink key={to} to={to} end={end} className={({isActive})=>cn('grid min-w-16 place-items-center gap-1 text-[10px] muted',isActive&&'text-[var(--brand)]')}><Icon className="size-5"/><span>{label}</span></NavLink>)}<button onClick={logout} className="grid min-w-16 place-items-center gap-1 text-[10px] text-[var(--danger)]"><LogOut className="size-5"/>Logout</button></nav></div>
-  </div></div>;
+  const user = useAuthStore((state) => state.user)!;
+  const clearSession = useAuthStore((state) => state.clearSession);
+  const reset = useChatStore((state) => state.reset);
+  const connection = useChatStore((state) => state.connectionStatus);
+  const navigate = useNavigate();
+
+  const logout = async () => {
+    try {
+      await authService.logout();
+    } finally {
+      websocketManager.disconnect();
+      reset();
+      clearSession();
+      navigate('/login', { replace: true });
+    }
+  };
+
+  return (
+    <div className="h-dvh min-h-0 overflow-hidden bg-[var(--shell)] md:p-3">
+      <div className="mx-auto grid h-full min-h-0 max-w-[1900px] overflow-hidden md:grid-cols-[92px_minmax(0,1fr)] md:rounded-[28px] md:border md:border-[var(--border)] md:shadow-[var(--shadow)]">
+        <aside className="hidden h-full min-h-0 flex-col items-center overflow-hidden border-r border-[var(--border)] bg-[var(--rail)] py-4 md:flex">
+          <div className="shrink-0"><Brand compact /></div>
+          <nav className="scrollbar-thin mt-7 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto" aria-label="Application">
+            {nav.map(({ to, label, icon: Icon, end }) => (
+              <NavLink
+                key={to}
+                to={to}
+                end={end}
+                title={label}
+                className={({ isActive }) => cn(
+                  'flex w-[68px] shrink-0 flex-col items-center gap-1.5 rounded-2xl py-2.5 text-[10px] font-medium text-[var(--muted)] transition hover:bg-[var(--panel-2)] hover:text-[var(--text)]',
+                  isActive && 'bg-[color-mix(in_srgb,var(--brand)_12%,transparent)] text-[var(--brand)]',
+                )}
+              >
+                <Icon className="size-[19px]" />
+                <span>{label}</span>
+              </NavLink>
+            ))}
+          </nav>
+          <div className="flex shrink-0 flex-col items-center gap-2 pt-2">
+            <NavLink to="/app/settings" aria-label="Settings" className="grid size-10 place-items-center rounded-2xl muted hover:bg-[var(--panel-2)]">
+              <Settings className="size-[18px]" />
+            </NavLink>
+            <button onClick={logout} aria-label="Log out" className="grid size-10 place-items-center rounded-2xl text-[var(--danger)] hover:bg-[color-mix(in_srgb,var(--danger)_10%,transparent)]">
+              <LogOut className="size-[18px]" />
+            </button>
+            <NavLink to="/app/profile" aria-label="Profile" title={user.displayName} className="relative mt-1 grid size-11 place-items-center rounded-[17px] bg-[var(--violet)] text-xs font-bold text-white ring-2 ring-[var(--border)]">
+              {initials(user.displayName)}
+              <span className={cn('absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-[var(--rail)]', connection === 'connected' ? 'bg-[var(--brand)]' : 'bg-amber-400')} />
+            </NavLink>
+          </div>
+        </aside>
+        <div className="relative h-full min-h-0 min-w-0 overflow-hidden">
+          <header className="flex h-16 shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--panel)] px-4 md:hidden">
+            <Brand />
+            <div className="flex items-center gap-2">
+              <span className={cn('size-2 rounded-full', connection === 'connected' ? 'bg-[var(--brand)]' : 'bg-amber-400')} aria-label={`Connection ${connection}`} />
+              <Button variant="ghost" className="size-10 p-0" aria-label="Notifications"><Bell className="size-5" /></Button>
+            </div>
+          </header>
+          <Outlet />
+          <nav className="absolute inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_95%,transparent)] backdrop-blur md:hidden" aria-label="Mobile navigation">
+            {nav.map(({ to, label, icon: Icon, end }) => (
+              <NavLink key={to} to={to} end={end} className={({ isActive }) => cn('grid min-w-16 place-items-center gap-1 text-[10px] muted', isActive && 'text-[var(--brand)]')}>
+                <Icon className="size-5" /><span>{label}</span>
+              </NavLink>
+            ))}
+            <button onClick={logout} className="grid min-w-16 place-items-center gap-1 text-[10px] text-[var(--danger)]"><LogOut className="size-5" />Logout</button>
+          </nav>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function PlaceholderPage({ title, detail }: { title: string; detail: string }) {
-  return <main className="grid h-[calc(100dvh-8rem)] place-items-center p-6 md:h-full"><div className="max-w-md text-center"><span className="mx-auto grid size-14 place-items-center rounded-2xl surface-2"><Sparkles className="size-6 text-[var(--brand)]"/></span><h1 className="mt-5 text-2xl font-bold">{title}</h1><p className="mt-2 text-sm leading-6 muted">{detail}</p></div></main>;
+  return (
+    <main className="grid h-[calc(100dvh-8rem)] place-items-center p-6 md:h-full">
+      <div className="max-w-md text-center">
+        <span className="mx-auto grid size-14 place-items-center rounded-2xl surface-2"><Sparkles className="size-6 text-[var(--brand)]" /></span>
+        <h1 className="mt-5 text-2xl font-bold">{title}</h1>
+        <p className="mt-2 text-sm leading-6 muted">{detail}</p>
+      </div>
+    </main>
+  );
 }

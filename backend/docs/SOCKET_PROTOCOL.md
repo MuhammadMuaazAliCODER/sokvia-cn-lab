@@ -68,3 +68,16 @@ configured maximum file size remains authoritative on the server.
 ## Cleanup and presence
 
 Closing a TCP connection removes only that session. The user becomes offline and `last_seen` is updated only when their final connection closes. Typing events are transient and browser/server timeouts prevent permanently stuck indicators.
+
+## WebRTC signaling
+
+WebRTC SDP and trickle ICE use ordinary authenticated JSON frames. The TCP server
+keeps a lock-protected in-memory call state machine and a MongoDB call outcome record.
+It verifies direct-conversation membership, exact participant/session ownership,
+payload bounds, busy state, call ID freshness, and initiation rate limits before
+routing any signal. Media frames never enter TCP or WebSocket.
+
+The caller's initiating session and the callee's first answering session become the
+only sessions permitted to exchange ICE or end the active call. A selected session
+disconnect immediately releases server call state and notifies the other participant.
+Unanswered calls are released by the server timeout worker.

@@ -60,6 +60,7 @@ export class WebSocketManager {
       this.socket.onclose = () => {
         this.socket = null;
         window.clearInterval(this.heartbeatTimer);
+        window.dispatchEvent(new Event('sokvia:connection-lost'));
         useChatStore.getState().clearRealtimeTransient();
         this.rejectPending('Connection interrupted before the server acknowledged the message');
         if (!this.manuallyClosed && useAuthStore.getState().user) this.scheduleReconnect();
@@ -154,6 +155,7 @@ export class WebSocketManager {
     this.manuallyClosed = true;
     window.clearTimeout(this.reconnectTimer);
     window.clearInterval(this.heartbeatTimer);
+    if (this.socket) window.dispatchEvent(new Event('sokvia:connection-lost'));
     this.socket?.close(1000, 'Client logout');
     this.socket = null;
     this.rejectPending('Connection closed');

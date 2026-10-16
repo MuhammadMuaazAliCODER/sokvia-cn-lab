@@ -130,6 +130,23 @@ def test_socket_media_transfer_persistence_notification_cancel_and_order(monkeyp
         send_binary(clients[0], order_id, 1, content)
         assert receive_until(clients[0], "file.error")["payload"]["code"] == "CHUNK_OUT_OF_ORDER"
         assert order_id not in server.transfers
+
+        concurrent_ids = [str(uuid4()), str(uuid4())]
+        for index, client in enumerate(clients):
+            send_frame(client, {"type": "file.start", "payload": {
+                "transferId": concurrent_ids[index], "conversationId": conversation_id,
+                "clientId": str(uuid4()), "filename": f"concurrent-{index}.png",
+                "contentType": "image/png", "bytes": len(content),
+                "sha256": hashlib.sha256(content).hexdigest(),
+            }})
+            receive_until(client, "file.ready")
+        assert all(transfer_id in server.transfers for transfer_id in concurrent_ids)
+        for index, client in enumerate(clients):
+            send_binary(client, concurrent_ids[index], 0, content)
+            receive_until(client, "file.progress")
+            send_frame(client, {"type": "file.cancel", "payload": {"transferId": concurrent_ids[index]}})
+            receive_until(client, "file.cancelled")
+        assert all(transfer_id not in server.transfers for transfer_id in concurrent_ids)
         deadline = time.monotonic() + 2
         while not uploaded and time.monotonic() < deadline:
             time.sleep(.02)

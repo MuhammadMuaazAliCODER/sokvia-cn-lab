@@ -57,7 +57,7 @@ forntend/
 │   │   ├── chat/       chat layout, chat page, new-chat dialog
 │   │   ├── admin/      Control layout, dashboard, resource pages
 │   │   ├── calls/      webrtc-manager
-│   │   ├── media/      use-voice-recorder
+│   │   ├── media/      attachment composer/messages/gallery + voice recorder
 │   │   ├── errors/     error page (404 / 403 / 401 / unavailable / suspended)
 │   │   └── landing/    public landing page
 │   ├── services/       api client, endpoint map, websocket-manager
@@ -98,7 +98,9 @@ Route access is enforced by `ProtectedRoute` in `src/app/route-guards.tsx`.
 On WebSocket loss the client clears transient typing/presence state, marks
 unacknowledged sends failed, preserves drafts, and reconnects with backoff;
 `connection.ready` invalidates conversation/history queries so durable state is
-recovered from the backend.
+recovered from the backend. Chat media uses binary socket chunks with authoritative
+server progress; private playback/download URLs are short-lived grants to the
+backend proxy and are reacquired after refresh.
 
 Backend-dependent views never substitute production responses with mock data.
 When the backend is absent or a schema is unconfirmed, the UI reports that state
@@ -118,8 +120,11 @@ npm run test:e2e  # Playwright
 The E2E command launches an isolated stack — a backend on port `8010`, native TCP
 on `8767`, Vite on `5274` — against the `sokvia_e2e` database. Safety guards
 refuse fixture operations unless `ENVIRONMENT=test` and the database name ends in
-`_e2e`. Two independent browser contexts verify private conversation creation,
-live bidirectional messages, refresh persistence, and duplicate-free history.
+`_e2e`. Independent browser contexts verify private conversation creation, live
+bidirectional messages, refresh persistence, and duplicate-free history. The media
+acceptance flow additionally uploads an image, video, document, and recorded voice
+message through WebSocket/TCP to real Cloudinary storage; verifies playback/range,
+refresh persistence, deletion consistency, and denial to an unrelated third user.
 
 > **WebRTC note:** camera and microphone access requires HTTPS when the app is not
 > served from `localhost`.

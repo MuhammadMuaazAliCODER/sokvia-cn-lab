@@ -8,13 +8,24 @@ Default address: `127.0.0.1:8766`. This port is internal to the backend host and
 
 ## Framing
 
-Each frame is:
+JSON frames are:
 
 ```text
 4-byte unsigned big-endian payload length | UTF-8 JSON object
 ```
 
 The receiver reads exactly four bytes, validates the length against `MAX_FRAME`, then reads exactly that many payload bytes. Zero, oversized, malformed, and non-object JSON frames are rejected.
+
+Media chunks retain the same four-byte outer length prefix. Their payload is binary:
+
+```text
+SKFC | 36-byte ASCII transfer UUID | uint32 big-endian sequence | chunk bytes
+```
+
+Binary packets are accepted only after a validated `file.start`. Sequence, declared
+size, transfer ownership, timeout, checksum, and per-user concurrency limits are
+enforced. This preserves the original framing and keeps base64 expansion out of the
+hot path.
 
 ## Authentication
 
@@ -39,6 +50,20 @@ The TCP server validates token type/signature/expiry and loads an active, verifi
 9. Opening the conversation sends `message.read`; read implies delivered.
 
 Offline recipients recover persisted messages through REST history. The protocol does not claim recipient delivery until an authenticated recipient session acknowledges it.
+
+## Media lifecycle
+
+1. The browser sends `file.start` metadata after local type/size validation.
+2. The server verifies conversation membership and reserves a bounded temporary file.
+3. The browser sends one binary chunk at a time and waits for authoritative
+   `file.progress` before sending the next chunk.
+4. `file.complete` verifies byte count and SHA-256, uploads to authenticated
+   Cloudinary storage, persists attachment/message records, then routes the message.
+5. Cancellation, disconnect, timeout, invalid sequence, checksum failure, provider
+   failure, and persistence failure clean up temporary/provider state.
+
+At most three transfers per authenticated user are active simultaneously. The
+configured maximum file size remains authoritative on the server.
 
 ## Cleanup and presence
 

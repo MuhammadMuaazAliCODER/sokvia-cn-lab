@@ -41,7 +41,7 @@ async def upload_media(user: CurrentUser, db: Db, file: Annotated[UploadFile, Fi
 
 
 async def authorized_attachment(attachment_id: str, user_id: str, db: Db) -> dict:
-    attachment = await db.attachments.find_one({"_id": attachment_id})
+    attachment = await db.attachments.find_one({"_id": attachment_id, "status": "ready"})
     if not attachment: raise HTTPException(status_code=404, detail="Attachment not found")
     authorized = attachment["owner_id"] == user_id
     if not authorized and attachment.get("message_id"):
@@ -122,3 +122,30 @@ async def media_gallery(
     rows = await db.attachments.find(query).sort("created_at", -1).limit(limit + 1).to_list(limit + 1)
     next_cursor = rows[limit - 1]["created_at"].isoformat() if len(rows) > limit else None
     return {"items": [public_attachment(item) for item in rows[:limit]], "nextCursor": next_cursor}
+
+
+@router.delete("/{attachment_id}", status_code=204)
+async def delete_attachment(attachment_id: str, user: CurrentUser, db: Db) -> None:
+    attachment = await db.attachments.find_one(
+        {"_id": attachment_id, "owner_id": user["_id"], "status": "ready"}
+    )
+    if not attachment:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    try:
+        await media_service.delete(attachment["public_id"], attachment["resource_type"])
+    except MediaConfigurationError as exc:
+        raise HTTPException(status_code=503, detail="Media storage is unavailable") from exc
+    now = datetime.now(UTC)
+    await db.attachments.update_one(
+        {"_id": attachment_id},
+        {"$set": {"status": "deleted", "deleted_at": now}, "$unset": {"public_id": ""}},
+    )
+    if attachment.get("message_id"):
+        remaining = await db.attachments.count_documents(
+            {"message_id": attachment["message_id"], "status": "ready"}
+        )
+        if not remaining:
+            await db.messages.update_one(
+                {"_id": attachment["message_id"]},
+                {"$set": {"body": "Attachment deleted", "deleted_at": now, "attachment_ids": []}},
+            )

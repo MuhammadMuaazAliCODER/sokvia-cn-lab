@@ -17,6 +17,9 @@ Every event has an ID, type, timestamp, optional correlation ID, and payload:
 - `typing.start` / `typing.stop`: `{ conversationId }`
 - `conversation.notify`: internal REST-to-TCP notification after creation
 - `call.offer`, `call.answer`, `call.ice`, `call.end`
+- `file.start`: `{ transferId, conversationId, clientId, filename, contentType, bytes, sha256, category }`
+- Binary `file.chunk` packets, followed by `file.complete` or `file.cancel`; see
+  `MEDIA_TRANSFER_PROTOCOL.md`.
 
 ## Server events
 
@@ -32,6 +35,11 @@ Every event has an ID, type, timestamp, optional correlation ID, and payload:
 - `typing.started` / `typing.stopped`
 - `presence.changed`: `{ userId, online, lastSeen }`
 - `call.offer`, `call.answer`, `call.ice`, `call.end`
+- `file.ready`, `file.progress`, `file.complete`, `file.cancelled`, `file.error`
 - `error`
 
 The server derives sender identity from TCP authentication and ignores client claims. Membership is checked before message, receipt, and typing operations. `(senderId, clientId)` makes message retries idempotent. Transient presence and typing events are not stored. Missed durable messages are recovered through REST history after reconnection.
+
+`file.progress` is server-acknowledged received-byte progress, not an estimated
+browser timer. `file.complete` is emitted only after checksum validation,
+authenticated Cloudinary storage, attachment/message persistence, and routing.

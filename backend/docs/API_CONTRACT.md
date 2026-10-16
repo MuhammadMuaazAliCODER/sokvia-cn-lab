@@ -50,10 +50,20 @@ All endpoints require `moderator` or `admin`.
 
 ## Media
 
-- `POST /media` validates and uploads an authenticated asset to Cloudinary when credentials are configured.
-- `GET /media/{id}/access` checks ownership or conversation membership before returning short-lived signed access.
-
-Chat attachment transport through the native TCP protocol is not yet complete and must not be represented as complete media sharing.
+- Chat images, videos, documents, and voice messages are uploaded through the
+  authenticated WebSocket/native-TCP transfer protocol documented in
+  `MEDIA_TRANSFER_PROTOCOL.md`; direct REST chat upload is deliberately rejected.
+- `POST /media?category=profile|group` remains available for validated profile and
+  group assets.
+- `GET /media/conversation/{conversationId}?cursor=<ISO-8601>&limit=30` returns an
+  authorized, cursor-paginated media gallery.
+- `GET /media/{id}/access` checks current ownership or conversation membership and
+  returns a five-minute URL to the authenticated backend media proxy.
+- `GET /media/{id}/content?token=...` revalidates authorization, streams the private
+  Cloudinary asset without exposing provider credentials or URLs, and forwards HTTP
+  byte ranges for video/audio seeking.
+- `DELETE /media/{id}` is owner-only. Cloudinary deletion must succeed before the
+  database is marked deleted; history and gallery responses no longer expose it.
 
 ## Errors
 

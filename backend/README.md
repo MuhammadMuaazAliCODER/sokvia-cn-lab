@@ -90,7 +90,7 @@ All settings load from `backend/.env`. Key groups (see `.env.example` for every 
 | MongoDB | `MONGODB_URI`*, `MONGODB_DATABASE`, `MONGODB_TIMEOUT_MS` |
 | Auth / OTP | `JWT_SECRET`* (≥32 chars), `OTP_HMAC_SECRET`* (≥32 chars), `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS`, `SECURE_COOKIES`, `OTP_EXPIRY_MINUTES`, `OTP_RESEND_SECONDS`, `OTP_MAX_ATTEMPTS` |
 | SMTP | `SMTP_HOST`, `SMTP_PORT`, `SMTP_STARTTLS`, `SMTP_USER`, `SMTP_PASSWORD`, `EMAIL_FROM` |
-| Cloudinary | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `MAX_UPLOAD_BYTES` |
+| Cloudinary / media | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `MAX_UPLOAD_BYTES`, `MEDIA_CHUNK_BYTES`, `MEDIA_TRANSFER_TIMEOUT_SECONDS` |
 | Native TCP | `TCP_HOST`, `TCP_PORT` |
 
 `*` = required. `JWT_SECRET` and `OTP_HMAC_SECRET` must each be **two different
@@ -111,7 +111,9 @@ REST base prefix: `/api/v1`. JSON uses `camelCase`. See
 **Conversations & messages** — `POST /conversations`, `GET /conversations`,
 `GET /conversations/{id}/messages`, `POST /conversations/{id}/messages`.
 
-**Media** — `POST /media`, `GET /media/{id}/access`.
+**Media** — socket-mediated chat upload; `POST /media` for profile/group assets;
+authorized gallery, short-lived proxy access, ranged content streaming, and
+owner-only deletion under `/media`.
 
 **Admin** (`moderator`/`admin` only) — `GET /admin/overview`, `GET /admin/users`,
 `GET /admin/monitoring`; `/admin/groups`, `/reports`, `/audit-logs`, `/settings`
@@ -163,4 +165,7 @@ Integration tests require Atlas and use deterministic, explicitly scoped data
 - No secrets are ever exposed to the frontend.
 
 Cloudinary and SMTP behavior require real credentials; their absence produces
-explicit unavailable errors rather than silent mock data.
+explicit unavailable errors rather than silent mock data. Chat assets are stored as
+authenticated Cloudinary resources and served through the membership-authorized
+backend proxy; Cloudinary secrets and private upstream URLs are never returned to
+the browser.

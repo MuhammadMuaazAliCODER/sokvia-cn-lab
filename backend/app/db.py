@@ -86,8 +86,9 @@ class MongoManager:
         ])
         await db.message_receipts.create_index([("message_id", ASCENDING), ("user_id", ASCENDING)], unique=True, name="uq_receipt")
         await db.attachments.create_indexes([
-            IndexModel([("message_id", ASCENDING)], name="attachments_message"),
+            IndexModel([("message_id", ASCENDING)]),
             IndexModel([("conversation_id", ASCENDING), ("created_at", DESCENDING)], name="attachments_gallery"),
+            IndexModel([("owner_id", ASCENDING), ("created_at", DESCENDING)]),
             IndexModel([("owner_id", ASCENDING), ("client_id", ASCENDING)], unique=True, sparse=True, name="uq_attachment_client"),
         ])
         await db.calls.create_index([("participants", ASCENDING), ("started_at", DESCENDING)], name="calls_participants")

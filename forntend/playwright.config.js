@@ -34,5 +34,5 @@ export default defineConfig({
             timeout: 30000,
         },
     ],
-    projects: [{ name: 'chromium', use: __assign({}, devices['Desktop Chrome']) }],
+    projects: [{ name: 'chromium', use: __assign(__assign({}, devices['Desktop Chrome']), { launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] } }) }],
 });

@@ -16,6 +16,7 @@ export const authService = {
 export const chatService = {
   conversations: () => api.get<CursorPage<Conversation>>('/conversations').then((r) => r.data),
   messages: (id: string, cursor?: string) => api.get<CursorPage<Message>>(`/conversations/${id}/messages`, { params: { cursor } }).then((r) => r.data),
+  markRead: (id: string) => api.post<{ conversationId: string; readCount: number; readAt: string }>(`/conversations/${id}/read`).then((r) => r.data),
   send: (id: string, body: string, clientId: string) => api.post<Message>(`/conversations/${id}/messages`, { body, clientId }).then((r) => r.data),
   createDirect: (memberId: string) => api.post<Conversation>('/conversations', { memberId }).then((r) => r.data),
 };

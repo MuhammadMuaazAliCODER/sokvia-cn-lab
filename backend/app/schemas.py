@@ -121,6 +121,12 @@ class ConversationOut(ApiModel):
     participant_id: str | None = None
 
 
+class ConversationReadOut(ApiModel):
+    conversation_id: str
+    read_count: int
+    read_at: datetime
+
+
 class AttachmentOut(ApiModel):
     id: str
     original_name: str

@@ -80,6 +80,7 @@ export function ChatLayout() {
             <Brand />
             <div className="flex items-center gap-2">
               <span className={cn('size-2 rounded-full', connection === 'connected' ? 'bg-[var(--brand)]' : 'bg-amber-400')} aria-label={`Connection ${connection}`} />
+              <NavLink to="/app/settings" aria-label="Settings" className={({ isActive }) => cn('grid size-10 place-items-center rounded-xl muted', isActive && 'bg-[var(--panel-2)] text-[var(--brand)]')}><Settings className="size-5" /></NavLink>
               <Button variant="ghost" className="size-10 p-0" aria-label="Notifications"><Bell className="size-5" /></Button>
             </div>
           </header>

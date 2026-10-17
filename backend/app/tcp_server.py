@@ -24,7 +24,7 @@ from uuid import UUID, uuid4
 
 import jwt
 from cloudinary.exceptions import Error as CloudinaryError
-from pymongo import MongoClient
+from pymongo import MongoClient, UpdateOne
 from pymongo.errors import DuplicateKeyError, PyMongoError
 from pymongo.server_api import ServerApi
 
@@ -368,6 +368,8 @@ class SokviaTcpServer:
             self._send_message(connection, event.get("payload") or {}, correlation)
         elif event_type in {"message.delivered", "message.read"}:
             self._record_receipt(connection, event_type, event.get("payload") or {}, correlation)
+        elif event_type == "conversation.read":
+            self._mark_conversation_read(connection, event.get("payload") or {}, correlation)
         elif event_type in {"typing.start", "typing.stop"}:
             self._typing(connection, event_type, event.get("payload") or {}, correlation)
         elif event_type == "conversation.notify":
@@ -741,6 +743,79 @@ class SokviaTcpServer:
             {message["sender_id"], connection.user_id},
             envelope(event_type, receipt_payload, correlation),
         )
+
+    def _mark_conversation_read(
+        self,
+        connection: ClientConnection,
+        payload: dict[str, Any],
+        correlation: str | None,
+    ) -> None:
+        conversation_id = str(payload.get("conversationId", ""))
+        conversation = self.database.conversations.find_one(
+            {"_id": conversation_id, "deleted_at": None}
+        )
+        membership = self.database.conversation_members.find_one({
+            "conversation_id": conversation_id,
+            "user_id": connection.user_id,
+            "active": {"$ne": False},
+        })
+        if not conversation or not membership:
+            connection.send(envelope("error", {"code": "CONVERSATION_NOT_FOUND"}, correlation))
+            return
+
+        already_read = [
+            receipt["message_id"]
+            for receipt in self.database.message_receipts.find(
+                {"conversation_id": conversation_id, "user_id": connection.user_id, "read_at": {"$exists": True}},
+                {"message_id": 1},
+            )
+        ]
+        query: dict[str, Any] = {
+            "conversation_id": conversation_id,
+            "sender_id": {"$ne": connection.user_id},
+            "deleted_at": None,
+        }
+        if conversation.get("kind") == "group":
+            query["created_at"] = {"$gte": membership["joined_at"]}
+        if already_read:
+            query["_id"] = {"$nin": already_read}
+
+        messages = list(self.database.messages.find(query, {"_id": 1, "sender_id": 1}))
+        now = datetime.now(UTC)
+        if messages:
+            operations = [UpdateOne(
+                {"message_id": message["_id"], "user_id": connection.user_id},
+                {
+                    "$setOnInsert": {
+                        "_id": str(uuid4()),
+                        "message_id": message["_id"],
+                        "conversation_id": conversation_id,
+                        "user_id": connection.user_id,
+                        "created_at": now,
+                    },
+                    "$set": {"delivered_at": now, "read_at": now},
+                },
+                upsert=True,
+            ) for message in messages]
+            self.database.message_receipts.bulk_write(operations, ordered=False)
+        for message in messages:
+            receipt_payload = {
+                "messageId": message["_id"],
+                "conversationId": conversation_id,
+                "userId": connection.user_id,
+                "status": "read",
+                "timestamp": now.isoformat(),
+            }
+            self._route_to_users(
+                {message["sender_id"], connection.user_id},
+                envelope("message.read", receipt_payload),
+            )
+
+        connection.send(envelope("conversation.read", {
+            "conversationId": conversation_id,
+            "readCount": len(messages),
+            "readAt": now.isoformat(),
+        }, correlation))
 
     def _typing(
         self,

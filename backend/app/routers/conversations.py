@@ -8,7 +8,14 @@ from pymongo.errors import DuplicateKeyError
 from app.core.security import create_access_token
 from app.dependencies import CurrentUser, Db
 from app.repositories import ConversationsRepository, MessagesRepository, utcnow
-from app.schemas import ConversationOut, CreateConversationIn, CursorPage, MessageOut, SendMessageIn
+from app.schemas import (
+    ConversationOut,
+    ConversationReadOut,
+    CreateConversationIn,
+    CursorPage,
+    MessageOut,
+    SendMessageIn,
+)
 from app.tcp_server import request_tcp_event, tcp_server
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
@@ -159,6 +166,23 @@ async def list_messages(conversation_id: str, user: CurrentUser, db: Db, cursor:
         sender = await db.users.find_one({"_id": item["sender_id"]}, {"display_name": 1, "avatar_url": 1}) if conversation.get("kind") == "group" else None
         output.append(message_out(item, item_status, attachments, sender))
     return CursorPage(items=output, next_cursor=next_cursor)
+
+
+@router.post("/{conversation_id}/read", response_model=ConversationReadOut)
+async def mark_conversation_read(conversation_id: str, user: CurrentUser, db: Db) -> ConversationReadOut:
+    await require_member(db, conversation_id, user["_id"])
+    token = create_access_token(user["_id"], user["role"])
+    correlation = str(uuid4())
+    event = {
+        "id": correlation,
+        "correlationId": correlation,
+        "type": "conversation.read",
+        "payload": {"conversationId": conversation_id},
+    }
+    result = await asyncio.to_thread(request_tcp_event, token, event, "conversation.read")
+    if result.get("type") != "conversation.read":
+        raise HTTPException(status_code=400, detail=result.get("payload", {}).get("code", "Read receipt rejected"))
+    return ConversationReadOut.model_validate(result["payload"])
 
 
 @router.post("/{conversation_id}/messages", response_model=MessageOut, status_code=status.HTTP_201_CREATED)

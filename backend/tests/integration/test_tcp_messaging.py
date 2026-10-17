@@ -145,6 +145,8 @@ def test_four_clients_private_routing_receipts_and_persistence():
         send_frame(clients[1], {"type": "message.read", "payload": {"messageId": message_id}})
         read = receive_until(clients[0], "message.read")
         assert read["payload"]["status"] == "read"
+        own_read = receive_until(clients[1], "message.read")
+        assert own_read["payload"]["messageId"] == message_id
         receipt = database.message_receipts.find_one(
             {"message_id": message_id, "user_id": user_ids[1]}
         )
@@ -165,6 +167,24 @@ def test_four_clients_private_routing_receipts_and_persistence():
         reply = receive_until(clients[0], "message.created")
         assert reply["payload"]["senderId"] == user_ids[1]
         assert reply["payload"]["body"] == "reply from B"
+
+        send_frame(
+            clients[0],
+            {
+                "correlationId": "read-conversation",
+                "type": "conversation.read",
+                "payload": {"conversationId": conversation_id},
+            },
+        )
+        conversation_read = receive_until(clients[0], "conversation.read")
+        assert conversation_read["payload"]["conversationId"] == conversation_id
+        assert conversation_read["payload"]["readCount"] == 1
+        reply_read = receive_until(clients[1], "message.read")
+        assert reply_read["payload"]["messageId"] == reply["payload"]["id"]
+        assert database.message_receipts.find_one({
+            "message_id": reply["payload"]["id"], "user_id": user_ids[0],
+            "read_at": {"$exists": True},
+        })
 
         send_frame(
             clients[2],

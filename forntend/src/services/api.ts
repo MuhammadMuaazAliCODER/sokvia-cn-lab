@@ -15,7 +15,9 @@ api.interceptors.request.use((request) => {
 let refreshPromise: Promise<string | null> | null = null;
 api.interceptors.response.use(undefined, async (error: AxiosError) => {
   const original = error.config as (typeof error.config & { _retried?: boolean });
-  if (error.response?.status === 401 && original && !original._retried) {
+  const requestPath = original?.url ? new URL(original.url, config.apiBaseUrl).pathname : '';
+  const isAuthRequest = requestPath.startsWith('/api/v1/auth/') || requestPath.startsWith('/auth/');
+  if (error.response?.status === 401 && original && !original._retried && !isAuthRequest) {
     original._retried = true;
     refreshPromise ??= api.post('/auth/refresh').then(({ data }) => {
       const token = (data as { accessToken: string }).accessToken;

@@ -1,0 +1,51 @@
+{
+  "packageId": "com.sokvia.app",
+  "host": "sokvia.vercel.app",
+  "name": "Sokvia",
+  "launcherName": "Sokvia",
+  "display": "standalone",
+  "themeColor": "#101724",
+  "themeColorDark": "#101724",
+  "navigationColor": "#101724",
+  "navigationColorDark": "#101724",
+  "navigationDividerColor": "#101724",
+  "navigationDividerColorDark": "#101724",
+  "backgroundColor": "#101724",
+  "enableNotifications": false,
+  "startUrl": "/",
+  "iconUrl": "https://sokvia.vercel.app/icons/icon-512.png",
+  "maskableIconUrl": "https://sokvia.vercel.app/icons/maskable-512.png",
+  "monochromeIconUrl": "https://sokvia.vercel.app/icons/monochrome-512.png",
+  "splashScreenFadeOutDuration": 300,
+  "signingKey": {
+    "path": "keystore/sokvia-release.keystore",
+    "alias": "sokvia-release"
+  },
+  "appVersionName": "1.0.0",
+  "appVersionCode": 1,
+  "shortcuts": [],
+  "generatorApp": "bubblewrap-cli",
+  "webManifestUrl": "https://sokvia.vercel.app/manifest.webmanifest",
+  "fallbackType": "customtabs",
+  "features": {},
+  "alphaDependencies": {
+    "enabled": false
+  },
+  "enableSiteSettingsShortcut": true,
+  "isChromeOSOnly": false,
+  "isMetaQuest": false,
+  "fullScopeUrl": "https://sokvia.vercel.app/",
+  "minSdkVersion": 24,
+  "orientation": "any",
+  "fingerprints": [],
+  "additionalTrustedOrigins": [],
+  "retainedBundles": [],
+  "protocolHandlers": [],
+  "fileHandlers": [],
+  "launchHandlerClientMode": "",
+  "displayOverride": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "appVersion": "1.0.0"
+}

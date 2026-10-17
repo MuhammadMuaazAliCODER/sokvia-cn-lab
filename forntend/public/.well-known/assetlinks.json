@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.sokvia.app",
+      "sha256_cert_fingerprints": ["41:EF:A6:41:E3:D8:2C:E0:54:F8:24:AD:4D:B6:D9:77:63:35:BE:BB:C1:69:49:5B:D5:DB:21:5E:DF:A4:02:2E"]
+    }
+  }
+]

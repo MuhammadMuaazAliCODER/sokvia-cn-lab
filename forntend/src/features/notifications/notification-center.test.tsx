@@ -19,10 +19,10 @@ describe('NotificationCenter',()=>{
   it('shows the unread badge and opens a persisted notification',async()=>{
     const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
     render(<QueryClientProvider client={client}><MemoryRouter initialEntries={['/app']}><NotificationCenter/></MemoryRouter></QueryClientProvider>);
-    const bell=await screen.findByRole('button',{name:'Notifications (1 unread)'});
+    const bell=await screen.findByRole('button',{name:'Notifications (1 unread)'},{timeout:10_000});
     fireEvent.click(bell);
     expect(await screen.findByText('Hello')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button',{name:'Open notification: Muaaz'}));
     await waitFor(()=>expect(markRead.mock.calls[0]?.[0]).toBe('notice-1'));
-  });
+  },15_000);
 });

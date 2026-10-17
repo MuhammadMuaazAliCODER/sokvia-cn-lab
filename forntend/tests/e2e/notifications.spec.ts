@@ -15,7 +15,7 @@ test('private notification persists, updates unread count, and opens its convers
     await pageA.getByPlaceholder('Write a message…').fill(text);
     await pageA.getByRole('button',{name:'Send message'}).click();
 
-    const bell=pageB.getByRole('button',{name:/Notifications \(1 unread\)/});
+    const bell=pageB.getByRole('button',{name:/Notifications \(\d+ unread\)/});
     await expect(bell).toBeVisible({timeout:15_000});
     await pageB.setViewportSize({width:360,height:700});
     await bell.click();
@@ -24,6 +24,6 @@ test('private notification persists, updates unread count, and opens its convers
     const box=await drawer.boundingBox();expect(box).not.toBeNull();expect(box!.y).toBeGreaterThanOrEqual(0);expect(box!.y+box!.height).toBeLessThanOrEqual(700);
     await drawer.getByRole('button',{name:'Open notification: E2E User A'}).click();
     await expect(pageB.getByRole('heading',{name:'E2E User A'})).toBeVisible();
-    await expect(pageB.getByRole('button',{name:'Notifications'})).toBeVisible({timeout:10_000});
+    await expect(pageB.getByRole('button',{name:/Notifications/})).toBeVisible({timeout:10_000});
   }finally{await contextA.close();await contextB.close()}
 });

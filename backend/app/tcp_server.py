@@ -284,13 +284,10 @@ class SokviaTcpServer:
             connection.send(
                 envelope(
                     "auth.ready",
-                    {"userId": user["_id"], "sessionId": connection.session_id},
-                )
-            )
-            connection.send(
-                envelope(
-                    "presence.snapshot",
-                    {"onlineUserIds": sorted(self.online_user_ids)},
+                    {
+                        "userId": user["_id"], "sessionId": connection.session_id,
+                        "onlineUserIds": sorted(self.online_user_ids),
+                    },
                 )
             )
             if became_online:

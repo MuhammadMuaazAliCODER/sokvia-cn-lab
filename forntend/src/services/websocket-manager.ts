@@ -217,7 +217,7 @@ export class WebSocketManager {
         const payload = event.payload as { userId: string; online: boolean; lastSeen?: string };
         store.setPresence(payload.userId, payload.online, payload.lastSeen);
       }
-      if (event.type === 'presence.snapshot') {
+      if (event.type === 'connection.ready') {
         const payload = event.payload as { onlineUserIds?: string[] };
         store.setPresenceSnapshot(Array.isArray(payload.onlineUserIds) ? payload.onlineUserIds : []);
       }

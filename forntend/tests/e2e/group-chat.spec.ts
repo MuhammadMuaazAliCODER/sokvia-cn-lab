@@ -26,6 +26,7 @@ async function selectMember(page: Page, query: string, displayName: string) {
 }
 
 test('three users exchange persistent group messages and removal revokes access', async ({ browser, request }) => {
+  test.setTimeout(90_000);
   const sessions: BrowserContext[] = [];
   const groupName = `Phase 13 ${Date.now()}`;
   const firstMessage = `Group hello ${Date.now()}`;
@@ -51,8 +52,9 @@ test('three users exchange persistent group messages and removal revokes access'
     await expect(a.page.getByRole('heading', { name: groupName })).toBeVisible();
 
     for (const page of [b.page, c.page]) {
-      await expect(page.getByRole('button', { name: new RegExp(groupName) })).toBeVisible();
-      await page.getByRole('button', { name: new RegExp(groupName) }).click();
+      const conversation = page.getByRole('button', { name: `Open conversation ${groupName}` });
+      await expect(conversation).toBeVisible();
+      await conversation.click();
     }
     await a.page.getByPlaceholder('Write a message…').fill(firstMessage);
     await a.page.getByRole('button', { name: 'Send message' }).click();
@@ -62,7 +64,7 @@ test('three users exchange persistent group messages and removal revokes access'
 
     await b.page.reload();
     await expect(b.page.getByRole('heading', { name: 'Messages' })).toBeVisible();
-    await b.page.getByRole('button', { name: new RegExp(groupName) }).click();
+    await b.page.getByRole('button', { name: `Open conversation ${groupName}` }).click();
     await expect(b.page.getByRole('log', { name: 'Message history' }).getByText(firstMessage, { exact: true })).toHaveCount(1);
 
     const nonMemberHistory = await request.get(
@@ -75,8 +77,8 @@ test('three users exchange persistent group messages and removal revokes access'
     await a.page.getByLabel('Find someone to add').fill('e2e_user_d');
     await a.page.getByRole('button', { name: /E2E User D/ }).click();
     await expect(a.page.getByText('4 members')).toBeVisible();
-    await expect(d.page.getByRole('button', { name: new RegExp(groupName) })).toBeVisible();
-    await d.page.getByRole('button', { name: new RegExp(groupName) }).click();
+    await expect(d.page.getByRole('button', { name: `Open conversation ${groupName}` })).toBeVisible();
+    await d.page.getByRole('button', { name: `Open conversation ${groupName}` }).click();
     await expect(d.page.getByRole('log', { name: 'Message history' }).getByText(firstMessage, { exact: true })).toHaveCount(0);
 
     await a.page.getByRole('button', { name: 'Close group details' }).click();

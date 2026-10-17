@@ -240,3 +240,33 @@ class AdminOverviewOut(ApiModel):
     media_uploads: int
     active_calls: int
     activity: list[ActivityPoint]
+
+
+class AdminUserMutationIn(ApiModel):
+    status: str | None = Field(default=None, pattern=r"^(active|suspended)$")
+    role: str | None = Field(default=None, pattern=r"^(user|moderator|admin)$")
+    reason: str = Field(default="", max_length=300)
+
+
+class AdminGroupMutationIn(ApiModel):
+    status: str = Field(pattern=r"^(active|disabled)$")
+    reason: str = Field(min_length=3, max_length=300)
+
+
+class CreateReportIn(ApiModel):
+    target_type: str = Field(pattern=r"^(user|group|message)$")
+    target_id: str = Field(min_length=1, max_length=100)
+    category: str = Field(pattern=r"^(spam|harassment|other)$")
+    detail: str = Field(min_length=10, max_length=2000)
+
+
+class ReviewReportIn(ApiModel):
+    status: str = Field(pattern=r"^(under_review|resolved|dismissed)$")
+    note: str = Field(default="", max_length=2000)
+
+
+class AdminSettingsIn(ApiModel):
+    registration_enabled: bool
+    group_creation_enabled: bool
+    max_group_members: int = Field(ge=3, le=500)
+    max_upload_bytes: int = Field(ge=1_048_576, le=104_857_600)

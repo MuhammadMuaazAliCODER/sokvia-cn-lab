@@ -69,7 +69,7 @@ class CloudinaryMediaService:
     def configured(self) -> bool:
         return bool(settings.cloudinary_cloud_name and settings.cloudinary_api_key and settings.cloudinary_api_secret)
 
-    async def upload(self, source: BinaryIO, filename: str, content_type: str, owner_id: str, category: str) -> dict:
+    async def upload(self, source: BinaryIO, filename: str, content_type: str, owner_id: str, category: str, max_bytes: int | None = None) -> dict:
         if not self.configured: raise MediaConfigurationError("Cloudinary is not configured")
         if content_type not in ALLOWED_TYPES: raise MediaValidationError("Unsupported file type")
         suffix = Path(filename).suffix[:12]
@@ -77,21 +77,22 @@ class CloudinaryMediaService:
             size = 0
             while chunk := source.read(1024 * 1024):
                 size += len(chunk)
-                if size > settings.max_upload_bytes: raise MediaValidationError("File exceeds upload limit")
+                if size > (max_bytes or settings.max_upload_bytes): raise MediaValidationError("File exceeds upload limit")
                 temporary.write(chunk)
             temporary.flush()
             metadata = await asyncio.to_thread(
                 self.upload_path_sync, Path(temporary.name), filename, content_type,
-                owner_id, category,
+                owner_id, category, max_bytes,
             )
         return metadata
 
-    def upload_path_sync(self, path: Path, filename: str, content_type: str, owner_id: str, category: str) -> dict:
+    def upload_path_sync(self, path: Path, filename: str, content_type: str, owner_id: str, category: str, max_bytes: int | None = None) -> dict:
         if not self.configured:
             raise MediaConfigurationError("Cloudinary is not configured")
         size = path.stat().st_size
-        if size <= 0 or size > settings.max_upload_bytes:
-            raise MediaValidationError("File exceeds upload limit" if size > settings.max_upload_bytes else "File is empty")
+        limit = max_bytes or settings.max_upload_bytes
+        if size <= 0 or size > limit:
+            raise MediaValidationError("File exceeds upload limit" if size > limit else "File is empty")
         validate_signature(path, content_type)
         resource_type = resource_type_for(content_type)
         public_id = f"sokvia/{category}/{owner_id}/{uuid4()}"
@@ -100,6 +101,9 @@ class CloudinaryMediaService:
             type="authenticated", overwrite=False,
             timeout=settings.cloudinary_upload_timeout_seconds,
         )
+        if resource_type == "image" and (result.get("width", 0) > 8192 or result.get("height", 0) > 8192):
+            self.delete_sync(result["public_id"], resource_type)
+            raise MediaValidationError("Image dimensions exceed the 8192 pixel limit")
         return {
             "public_id": result["public_id"], "resource_type": resource_type,
             "bytes": result.get("bytes", size), "format": result.get("format"),

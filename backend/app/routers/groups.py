@@ -20,6 +20,7 @@ from app.schemas import (
     TransferGroupOwnerIn,
     UpdateGroupIn,
 )
+from app.services.operational_settings import get_operational_settings
 from app.tcp_server import request_tcp_event, tcp_server
 
 router = APIRouter(prefix="/groups", tags=["groups"])
@@ -118,13 +119,17 @@ async def notify_group(
 
 @router.post("", response_model=GroupOut, status_code=status.HTTP_201_CREATED)
 async def create_group(body: CreateGroupIn, user: CurrentUser, db: Db) -> GroupOut:
+    operational = await get_operational_settings(db)
+    if not operational["group_creation_enabled"]:
+        raise HTTPException(status_code=403, detail="Group creation is temporarily disabled")
+    maximum = operational["max_group_members"]
     member_ids = list(dict.fromkeys(body.member_ids))
     if len(member_ids) != len(body.member_ids):
         raise HTTPException(status_code=400, detail="Duplicate members are not allowed")
     if user["_id"] in member_ids:
         raise HTTPException(status_code=400, detail="The creator is added automatically")
-    if len(member_ids) + 1 > settings.max_group_members:
-        raise HTTPException(status_code=400, detail=f"Groups support at most {settings.max_group_members} members")
+    if len(member_ids) + 1 > maximum:
+        raise HTTPException(status_code=400, detail=f"Groups support at most {maximum} members")
     valid = await db.users.count_documents({
         "_id": {"$in": member_ids}, "email_verified": True, "status": "active",
     })
@@ -216,6 +221,7 @@ async def update_permissions(group_id: str, body: GroupPermissions, user: Curren
 
 @router.post("/{group_id}/members", response_model=GroupOut)
 async def add_members(group_id: str, body: AddGroupMembersIn, user: CurrentUser, db: Db) -> GroupOut:
+    maximum = (await get_operational_settings(db))["max_group_members"]
     group, membership = await group_context(db, group_id, user["_id"])
     if not can_manage(group, membership, "add_members"):
         raise HTTPException(status_code=403, detail="You cannot add members")
@@ -239,13 +245,13 @@ async def add_members(group_id: str, body: AddGroupMembersIn, user: CurrentUser,
     reserved = await db.conversations.find_one_and_update(
         {
             "_id": group_id, "deleted_at": None,
-            "member_count": {"$lte": settings.max_group_members - len(member_ids)},
+            "member_count": {"$lte": maximum - len(member_ids)},
         },
         {"$inc": {"member_count": len(member_ids)}, "$set": {"updated_at": now}},
         return_document=ReturnDocument.AFTER,
     )
     if not reserved:
-        raise HTTPException(status_code=400, detail=f"Groups support at most {settings.max_group_members} members")
+        raise HTTPException(status_code=400, detail=f"Groups support at most {maximum} members")
     restored: list[dict | None] = []
     try:
         for member_id in member_ids:

@@ -38,3 +38,12 @@ async def require_staff(user: CurrentUser) -> dict:
 
 
 StaffUser = Annotated[dict, Depends(require_staff)]
+
+
+async def require_admin(user: CurrentUser) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Administrator role required")
+    return user
+
+
+AdminUser = Annotated[dict, Depends(require_admin)]

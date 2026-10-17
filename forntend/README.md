@@ -10,7 +10,10 @@ role-protected **Sokvia Control** administration experience.
 
 It uses REST for durable server state and the browser's native WebSocket API for
 real-time events and socket-mediated binary uploads. No Socket.IO client or fake
-production data layer is used.
+administration data is used. Phase 14 replaces the former admin placeholders with
+functional server-backed views and adds one shared 1:1 image cropper for profile
+photos, new group icons, and group icon replacement. The browser generates a 512×512
+file and only that confirmed crop enters the authenticated upload workflow.
 
 - **Production:** [https://sokvia.vercel.app](https://sokvia.vercel.app)
 - **Local development:** `http://127.0.0.1:5173`

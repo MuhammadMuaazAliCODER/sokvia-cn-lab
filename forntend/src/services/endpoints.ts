@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { AdminOverview, Attachment, CallConfig, CallRecord, Conversation, CursorPage, DiscoverableUser, Group, GroupPermissions, LoginInput, Message, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
+import type { AdminGroup, AdminGroupDetail, AdminMember, AdminOverview, AdminReport, AdminSettings, Attachment, AuditLog, CallConfig, CallRecord, Conversation, CursorPage, DiscoverableUser, Group, GroupPermissions, LoginInput, Message, MonitoringSnapshot, Page, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
 
 export const authService = {
   login: (input: LoginInput) => api.post<SessionResponse>('/auth/login', input).then((r) => r.data),
@@ -57,4 +57,20 @@ export const callService = {
   config: () => api.get<CallConfig>('/calls/config').then((response) => response.data),
   history: () => api.get<CursorPage<CallRecord>>('/calls').then((response) => response.data),
 };
-export const adminService = { overview: () => api.get<AdminOverview>('/admin/overview').then((r) => r.data) };
+export const reportService = { create: (input:{targetType:'user'|'group'|'message';targetId:string;category:'spam'|'harassment'|'other';detail:string}) => api.post<{id:string;status:string}>('/reports',input).then(r=>r.data) };
+export const adminService = {
+  overview: (range:'24h'|'7d'|'30d'='24h') => api.get<AdminOverview>('/admin/overview',{params:{range}}).then(r=>r.data),
+  users: (params:Record<string,unknown>) => api.get<Page<AdminMember>>('/admin/users',{params}).then(r=>r.data),
+  user: (id:string) => api.get<AdminMember>(`/admin/users/${id}`).then(r=>r.data),
+  updateUser: (id:string,input:{status?:string;role?:string;reason?:string}) => api.patch<AdminMember>(`/admin/users/${id}`,input).then(r=>r.data),
+  revokeSessions: (id:string) => api.post<{revokedSessions:number;closedConnections:number}>(`/admin/users/${id}/revoke-sessions`).then(r=>r.data),
+  groups: (params:Record<string,unknown>) => api.get<Page<AdminGroup>>('/admin/groups',{params}).then(r=>r.data),
+  group: (id:string) => api.get<AdminGroupDetail>(`/admin/groups/${id}`).then(r=>r.data),
+  moderateGroup: (id:string,status:'active'|'disabled',reason:string) => api.patch(`/admin/groups/${id}`,{status,reason}).then(r=>r.data),
+  monitoring: () => api.get<MonitoringSnapshot>('/admin/monitoring').then(r=>r.data),
+  reports: (params:Record<string,unknown>) => api.get<Page<AdminReport>>('/admin/reports',{params}).then(r=>r.data),
+  reviewReport: (id:string,status:AdminReport['status'],note:string) => api.patch(`/admin/reports/${id}`,{status,note}).then(r=>r.data),
+  auditLogs: (params:Record<string,unknown>) => api.get<Page<AuditLog>>('/admin/audit-logs',{params}).then(r=>r.data),
+  settings: () => api.get<AdminSettings>('/admin/settings').then(r=>r.data),
+  updateSettings: (input:AdminSettings) => api.put<AdminSettings>('/admin/settings',input).then(r=>r.data),
+};

@@ -5,7 +5,7 @@ from typing import Any
 
 from fastapi import Request
 from pymongo import ASCENDING, DESCENDING, AsyncMongoClient, IndexModel
-from pymongo.errors import PyMongoError
+from pymongo.errors import OperationFailure, PyMongoError
 from pymongo.server_api import ServerApi
 
 from app.core.config import settings
@@ -86,11 +86,16 @@ class MongoManager:
             IndexModel([("sender_id", ASCENDING), ("client_id", ASCENDING)], unique=True, name="uq_message_client"),
         ])
         await db.message_receipts.create_index([("message_id", ASCENDING), ("user_id", ASCENDING)], unique=True, name="uq_receipt")
+        try:
+            await db.attachments.drop_index("uq_attachment_client")
+        except OperationFailure:
+            pass
         await db.attachments.create_indexes([
             IndexModel([("message_id", ASCENDING)]),
             IndexModel([("conversation_id", ASCENDING), ("created_at", DESCENDING)], name="attachments_gallery"),
             IndexModel([("owner_id", ASCENDING), ("created_at", DESCENDING)]),
-            IndexModel([("owner_id", ASCENDING), ("client_id", ASCENDING)], unique=True, sparse=True, name="uq_attachment_client"),
+            IndexModel([("owner_id", ASCENDING), ("client_id", ASCENDING)], unique=True,
+                       partialFilterExpression={"client_id": {"$type": "string"}}, name="uq_attachment_client"),
         ])
         await db.calls.create_index([("participants", ASCENDING), ("started_at", DESCENDING)], name="calls_participants")
         await db.email_otps.create_indexes([
@@ -105,8 +110,15 @@ class MongoManager:
         await db.group_notifications.create_index(
             [("expires_at", ASCENDING)], expireAfterSeconds=0, name="ttl_group_notifications"
         )
-        await db.reports.create_index([("status", ASCENDING), ("created_at", DESCENDING)], name="reports_queue")
-        await db.admin_audit_logs.create_index([("created_at", DESCENDING), ("actor_id", ASCENDING)], name="audit_search")
+        await db.reports.create_indexes([
+            IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="reports_queue"),
+            IndexModel([("reporter_id", ASCENDING), ("created_at", DESCENDING)], name="reports_reporter"),
+            IndexModel([("target_type", ASCENDING), ("target_id", ASCENDING)], name="reports_target"),
+        ])
+        await db.admin_audit_logs.create_indexes([
+            IndexModel([("created_at", DESCENDING), ("actor_id", ASCENDING)], name="audit_search"),
+            IndexModel([("action", ASCENDING), ("outcome", ASCENDING), ("created_at", DESCENDING)], name="audit_filters"),
+        ])
         await db.system_events.create_index([("created_at", DESCENDING), ("type", ASCENDING)], name="events_search")
         self.indexes_initialized = True
 

@@ -71,12 +71,39 @@ retention/audit purposes but no member can access or receive it.
 
 ## Administration
 
-All endpoints require `moderator` or `admin`.
+Read-only overview, member, group, monitoring, and report access requires `moderator`
+or `admin`. Account/group mutations, audit logs, and operational settings require
+`admin`. Platform roles never grant private conversation/media access.
 
-- `GET /admin/overview`
-- `GET /admin/users`
-- `GET /admin/monitoring`
-- `/admin/groups`, `/reports`, `/audit-logs`, and `/settings` currently return explicit `schema_pending` empty states until their models are implemented.
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/admin/overview?range=24h\|7d\|30d` | Aggregated user, conversation, message, report, registration, and instance network metrics |
+| GET | `/admin/users?page=&limit=&q=&role=&status=` | Server-paginated member directory |
+| GET | `/admin/users/{id}` | Safe member details and active-session count |
+| PATCH | `/admin/users/{id}` | Suspend/reactivate/change platform role; admin only |
+| POST | `/admin/users/{id}/revoke-sessions` | Revoke refresh sessions and close live transports |
+| GET | `/admin/groups?page=&limit=&q=&status=` | Server-paginated group moderation metadata, never private content |
+| GET | `/admin/groups/{id}` | Active membership identities/roles only; never messages or media |
+| PATCH | `/admin/groups/{id}` | Disable/restore a group; admin only |
+| GET | `/admin/monitoring` | Explicitly instance-local native TCP/WebSocket counters |
+| GET | `/admin/reports` | Paginated report queue |
+| PATCH | `/admin/reports/{id}` | Assign/review/resolve/dismiss a report |
+| GET | `/admin/audit-logs` | Admin-only, server-authored audit records |
+| GET/PUT | `/admin/settings` | Runtime-safe registration, group, and upload controls |
+
+The last active administrator cannot be demoted or suspended. Administrators cannot
+change their own role or suspend themselves. Security-sensitive account changes revoke
+all refresh sessions and close live TCP/WebSocket connections. All mutations generate
+server-side audit records without accepting an actor ID from the browser.
+
+## Reports
+
+- `POST /reports` accepts `{ targetType, targetId, category, detail }` for authenticated
+  users. Targets are validated and message reports require active conversation access.
+- Categories are `spam`, `harassment`, and `other`; lifecycle states are `pending`,
+  `under_review`, `resolved`, and `dismissed`.
+- The moderation queue stores reporter-authored context and identifiers, not an
+  automatic copy of private conversations.
 
 ## Media
 

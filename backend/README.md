@@ -8,6 +8,12 @@ It is designed to make the networking architecture visible and demonstrable:
 FastAPI handles HTTP concerns, while a real Python `socket` server owns real-time
 routing over a bounded, length-prefixed protocol.
 
+Phase 14 completes `/api/v1/admin` with MongoDB-backed metrics, paginated member and
+group management, reports, server-authored audit logs, runtime-safe settings, and
+instance-labeled TCP/WebSocket telemetry. Sensitive account actions revoke refresh
+sessions and close live transports. The complete authorization contract is in
+[`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).
+
 ## Contents
 
 - [Responsibilities](#responsibilities)

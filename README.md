@@ -1,5 +1,11 @@
 # Sokvia
 
+Sokvia now includes **Sokvia Control**, a server-authorized administration workspace
+with real MongoDB metrics, member lifecycle controls, group moderation, reports,
+audit logs, runtime-safe settings, and explicitly instance-scoped native network
+telemetry. Profile and group avatars share a browser-based 1:1 crop workflow that
+uploads only the generated 512×512 result.
+
 <p align="center">
   <img src="forntend/public/sokvia-favicon.png" width="112" alt="Sokvia logo" />
 </p>

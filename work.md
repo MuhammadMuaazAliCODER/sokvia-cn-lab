@@ -4,9 +4,88 @@ Last updated: 2026-10-17
 
 ## Current milestone
 
-Phase 13 — Complete real-time group chat system: **implemented and verified locally**.
-Production deployment still requires redeploying both applications and repeating the
-smoke test against the production WebSocket host.
+Phase 14 — Sokvia Control and reusable avatar cropping: **implemented and verified in
+automated tests**. Real Chromium acceptance is recorded below; production still
+requires redeployment and a physical-device smoke test.
+
+## Phase 14 — administration and image cropping
+
+### Completed administration
+
+- [x] MongoDB-aggregated overview with selectable 24-hour, 7-day, and 30-day ranges.
+- [x] Real member search, pagination, role/status filters, details, suspension,
+  reactivation, role changes, and session revocation.
+- [x] Server-enforced administrator mutations, self-action protection, last-active-
+  administrator protection, refresh revocation, and live TCP/WebSocket disconnects.
+- [x] Group search/pagination and explicit platform disable/restore moderation without
+  granting access to private messages or protected media.
+- [x] Authenticated user/group/message report submission and staff review lifecycle.
+- [x] Persistent server-authored audit logs with actor/action/target/outcome metadata.
+- [x] Runtime-safe operational controls for registration, group creation, group size,
+  and upload size; changes are validated and audited.
+- [x] Native TCP/WebSocket process telemetry with active connections/users/calls/
+  transfers, attempts, failures, disconnections, event count, errors, and threads.
+  Counts are clearly marked `instance-local`, never presented as global cluster data.
+
+### Role and privacy policy
+
+- `moderator`: overview, member/group read access, monitoring, and report workflow.
+- `admin`: moderator capabilities plus account mutations, group disable/restore,
+  audit-log access, and operational settings.
+- Platform roles remain separate from group `owner/admin/member` roles.
+- Staff endpoints do not expose private message bodies or private media. Message
+  reports validate reporter membership but do not copy unrelated conversation history.
+
+### Reusable ImageCropper
+
+- [x] One shared crop modal for profile photos, group creation, and group editing.
+- [x] Fixed 1:1 circular preview, drag/touch repositioning, constrained edges, zoom,
+  reset, cancel, keyboard Escape, focus entry, and accessible controls.
+- [x] Canvas-generated configurable 512×512 WebP output; only the cropped file enters
+  the existing authenticated upload workflow.
+- [x] JPG/PNG/WebP type and 10 MB input validation, decode/process errors, and object-
+  URL cleanup. Backend signature, upload-size, and 8192-pixel dimension validation
+  remains authoritative.
+- [x] Cancel preserves the existing avatar; upload errors preserve the server value.
+- [x] Migrated avatar attachments away from the legacy compound sparse idempotency
+  index to a partial unique index that applies only when `client_id` exists. This
+  restores safe repeated profile/group avatar replacement. Cloudinary uploads are
+  rolled back if MongoDB persistence fails.
+
+### Phase 14 endpoint additions
+
+- `POST /api/v1/reports`
+- `GET /api/v1/admin/overview?range=24h|7d|30d`
+- `GET /api/v1/admin/users` and `GET/PATCH /api/v1/admin/users/{id}`
+- `POST /api/v1/admin/users/{id}/revoke-sessions`
+- `GET /api/v1/admin/groups` and `PATCH /api/v1/admin/groups/{id}`
+- `GET /api/v1/admin/monitoring`
+- `GET /api/v1/admin/reports` and `PATCH /api/v1/admin/reports/{id}`
+- `GET /api/v1/admin/audit-logs`
+- `GET/PUT /api/v1/admin/settings`
+
+### Phase 14 verification
+
+- Backend Ruff and Python compilation: passed.
+- Backend Pytest: **31/31 passed**, including live Atlas, Cloudinary, native sockets,
+  media, calls, group security, and new admin contract/security tests.
+- Frontend strict TypeScript: passed.
+- Frontend Vitest: **21/21 passed**, including crop input and 512×512 output tests.
+- Vite production build: passed.
+- Chromium acceptance: admin member/report/monitoring/audit/settings workflow passed;
+  profile crop zoom/cancel preservation, group crop confirmation, and real cropped
+  profile/group Cloudinary upload plus refresh persistence passed.
+
+### Remaining Phase 14 acceptance
+
+- [x] Run the new Chromium administrator workflow and profile crop-cancel test.
+- [x] Complete the new group-icon crop confirmation browser assertion.
+- [ ] Confirm drag/zoom ergonomics and upload-failure preservation on a physical
+  mobile browser (desktop Chromium persistence is verified).
+- [ ] Redeploy backend/frontend and repeat production staff-role and instance-metric
+  smoke tests.
+
+## Phase 13 record
 
 ## Phase 13 architecture
 

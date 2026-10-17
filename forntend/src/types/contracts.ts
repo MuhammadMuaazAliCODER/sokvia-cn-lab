@@ -151,6 +151,9 @@ export interface IncomingCallPayload {
 
 export interface AdminOverview {
   totalMembers: number;
+  activeMembers: number;
+  suspendedMembers: number;
+  verifiedMembers: number;
   onlineMembers: number;
   activeConnections: number;
   activeConversations: number;
@@ -158,5 +161,19 @@ export interface AdminOverview {
   messagesToday: number;
   mediaUploads: number;
   activeCalls: number;
-  activity: Array<{ time: string; messages: number; connections: number }>;
+  totalMessages: number;
+  reports: Record<string, number>;
+  activity: Array<{ time: string; messages: number }>;
+  registrations: Array<{ time: string; users: number }>;
+  range: '24h'|'7d'|'30d';
+  instanceScope: string;
 }
+
+export interface Page<T> { items:T[]; page:number; limit:number; total:number }
+export interface AdminMember extends User { emailVerified:boolean; createdAt:string; activeSessions?:number }
+export interface AdminGroup { id:string; name:string; avatarUrl?:string; ownerId:string; ownerName:string; memberCount:number; createdAt:string; status:'active'|'disabled'; description:string }
+export interface AdminGroupDetail { id:string;name:string;description:string;ownerId:string;memberCount:number;createdAt:string;status:'active'|'disabled';members:Array<{userId:string;username:string;displayName:string;avatarUrl?:string;role:string;joinedAt:string}> }
+export interface AdminReport { id:string; reporterId:string; targetType:'user'|'group'|'message'; targetId:string; category:string; detail:string; status:'pending'|'under_review'|'resolved'|'dismissed'; assignedTo?:string; adminNote:string; createdAt:string; updatedAt?:string }
+export interface AuditLog { id:string; actorId:string; actorUsername?:string; action:string; targetType:string; targetId:string; outcome:string; metadata:Record<string,unknown>; createdAt:string }
+export interface AdminSettings { registrationEnabled:boolean; groupCreationEnabled:boolean; maxGroupMembers:number; maxUploadBytes:number }
+export interface MonitoringSnapshot { scope:string; serverStatus:string; activeConnections:number; onlineUsers:number; activeCalls:number; activeTransfers:number; messagesProcessed:number; connectionAttempts:number; connectionsAccepted:number; connectionFailures:number; disconnections:number; errors:number; heartbeatsReceived:number; reconnections:number; averageConnectionSeconds:number; threadCount:number; startedAt:string; emailDeliveryFailures:number }

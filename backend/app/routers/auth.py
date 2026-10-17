@@ -31,6 +31,7 @@ from app.schemas import (
     WsTicketOut,
 )
 from app.services.email import EmailDeliveryError, email_service
+from app.services.operational_settings import get_operational_settings
 from app.services.otp import generate_otp, otp_digest, otp_times, verify_otp_digest
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -79,6 +80,8 @@ async def create_and_send_otp(db: Db, user: dict, purpose: str) -> dict:
 
 @router.post("/register", response_model=RegistrationPendingOut, status_code=status.HTTP_202_ACCEPTED)
 async def register(body: RegisterIn, db: Db) -> RegistrationPendingOut:
+    if not (await get_operational_settings(db))["registration_enabled"]:
+        raise HTTPException(status_code=403, detail="New registrations are temporarily disabled")
     users = UsersRepository(db)
     try:
         user = await users.create({

@@ -7,12 +7,15 @@ from urllib.request import urlopen
 from uuid import uuid4
 
 import jwt
+from cloudinary.exceptions import Error as CloudinaryError
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
+from pymongo.errors import PyMongoError
 
 from app.core.config import settings
 from app.dependencies import CurrentUser, Db
 from app.services.media import MediaConfigurationError, MediaValidationError, media_service
+from app.services.operational_settings import get_operational_settings
 
 router = APIRouter(prefix="/media", tags=["media"])
 
@@ -34,11 +37,19 @@ async def upload_media(request: Request, user: CurrentUser, db: Db, file: Annota
     if category in {"profile", "group"} and not (file.content_type or "").startswith("image/"):
         raise HTTPException(status_code=400, detail="Profile and group avatars must be image files")
     try:
-        metadata = await media_service.upload(file.file, file.filename or "upload", file.content_type or "application/octet-stream", user["_id"], category)
+        maximum = (await get_operational_settings(db))["max_upload_bytes"]
+        metadata = await media_service.upload(file.file, file.filename or "upload", file.content_type or "application/octet-stream", user["_id"], category, maximum)
     except MediaValidationError as exc: raise HTTPException(status_code=400, detail=str(exc)) from exc
     except MediaConfigurationError as exc: raise HTTPException(status_code=503, detail="Media storage is unavailable") from exc
     attachment = {"_id": str(uuid4()), "owner_id": user["_id"], "category": category, "created_at": datetime.now(UTC), "status": "ready", **metadata}
-    await db.attachments.insert_one(attachment)
+    try:
+        await db.attachments.insert_one(attachment)
+    except PyMongoError:
+        try:
+            await media_service.delete(metadata["public_id"], metadata["resource_type"])
+        except (CloudinaryError, MediaConfigurationError):
+            pass
+        raise
     avatar_url = None
     if category in {"profile", "group"}:
         avatar_url = str(request.url_for("profile_avatar", attachment_id=attachment["_id"]))

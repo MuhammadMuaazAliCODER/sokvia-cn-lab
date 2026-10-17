@@ -110,6 +110,7 @@ class ClientConnection:
     address: tuple[str, int]
     user_id: str
     session_id: str = field(default_factory=lambda: str(uuid4()))
+    connected_monotonic: float = field(default_factory=time.monotonic)
     send_lock: threading.Lock = field(default_factory=threading.Lock)
 
     def send(self, event: dict[str, Any]) -> None:
@@ -186,6 +187,17 @@ class SokviaTcpServer:
         self.stop_event = threading.Event()
         self.started_at = datetime.now(UTC)
         self.messages_processed = 0
+        self.connection_attempts = 0
+        self.connection_failures = 0
+        self.connections_accepted = 0
+        self.disconnections = 0
+        self.media_transfers = 0
+        self.errors_processed = 0
+        self.heartbeats_received = 0
+        self.reconnections = 0
+        self.completed_connection_seconds = 0.0
+        self.completed_connections = 0
+        self.seen_user_ids: set[str] = set()
 
     def start(self) -> None:
         if self.listener:
@@ -248,6 +260,7 @@ class SokviaTcpServer:
             except OSError:
                 break
             client.settimeout(None)
+            self.connection_attempts += 1
             worker = threading.Thread(
                 target=self._handle_client,
                 args=(client, address),
@@ -263,9 +276,11 @@ class SokviaTcpServer:
         try:
             user = self._authenticate(sock)
             if not user:
+                self.connection_failures += 1
                 return
             connection = ClientConnection(sock=sock, address=address, user_id=user["_id"])
             became_online = self._register(connection)
+            self.connections_accepted += 1
             connection.send(
                 envelope(
                     "auth.ready",
@@ -281,9 +296,10 @@ class SokviaTcpServer:
                 else:
                     self._process_event(connection, event)
         except (ConnectionError, OSError, ValueError, TypeError, json.JSONDecodeError, PyMongoError):
-            pass
+            self.errors_processed += 1
         finally:
             if connection:
+                self.disconnections += 1
                 became_offline = self._unregister(connection)
                 if became_offline:
                     last_seen = datetime.now(UTC)
@@ -320,6 +336,9 @@ class SokviaTcpServer:
         with self.registry_lock:
             sessions = self.connections.setdefault(connection.user_id, set())
             was_offline = not sessions
+            if was_offline and connection.user_id in self.seen_user_ids:
+                self.reconnections += 1
+            self.seen_user_ids.add(connection.user_id)
             sessions.add(connection)
             return was_offline
 
@@ -328,6 +347,8 @@ class SokviaTcpServer:
         self._disconnect_session_calls(connection)
         connection.close()
         with self.registry_lock:
+            self.completed_connection_seconds += max(0.0, time.monotonic() - connection.connected_monotonic)
+            self.completed_connections += 1
             sessions = self.connections.get(connection.user_id)
             if not sessions:
                 return False
@@ -341,6 +362,7 @@ class SokviaTcpServer:
         event_type = event.get("type")
         correlation = event.get("correlationId") or event.get("id")
         if event_type == "ping":
+            self.heartbeats_received += 1
             connection.send(envelope("pong", {}, correlation))
         elif event_type == "message.send":
             self._send_message(connection, event.get("payload") or {}, correlation)
@@ -364,6 +386,13 @@ class SokviaTcpServer:
             connection.send(
                 envelope("error", {"code": "UNSUPPORTED_EVENT", "message": "Unsupported event"}, correlation)
             )
+
+    def _max_upload_bytes(self) -> int:
+        try:
+            document = self.database.system_settings.find_one({"_id": "operations"})
+            return int(document.get("max_upload_bytes", settings.max_upload_bytes)) if document else settings.max_upload_bytes
+        except (AttributeError, TypeError, ValueError, PyMongoError):
+            return settings.max_upload_bytes
 
     def _send_message(
         self,
@@ -438,7 +467,7 @@ class SokviaTcpServer:
         if (
             not conversation_id or not client_id or len(client_id) > 64
             or content_type not in ALLOWED_TYPES or expected_bytes <= 0
-            or expected_bytes > settings.max_upload_bytes
+            or expected_bytes > self._max_upload_bytes()
             or len(expected_sha256) != 64
         ):
             self._file_error(connection, transfer_id, "INVALID_FILE", correlation)
@@ -1269,6 +1298,14 @@ class SokviaTcpServer:
     def active_connections(self) -> int:
         with self.registry_lock:
             return sum(len(items) for items in self.connections.values())
+
+    def disconnect_user(self, user_id: str) -> int:
+        """Close all live transports for a user after a security-sensitive admin action."""
+        with self.registry_lock:
+            connections = list(self.connections.get(user_id, set()))
+        for connection in connections:
+            connection.close()
+        return len(connections)
 
     @property
     def active_calls(self) -> int:

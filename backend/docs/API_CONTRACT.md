@@ -34,6 +34,36 @@ Refresh tokens are opaque, hashed in MongoDB, rotated on use, and never returned
 
 Conversation membership is checked before content is returned. `(senderId, clientId)` provides idempotency.
 
+## Groups
+
+Groups reuse `conversations`, `conversation_members`, `messages`, receipts, and the
+socket media pipeline. All routes require a verified authenticated user and return
+`404` when the caller is not an active member.
+
+| Method | Path | Authorization |
+|---|---|---|
+| POST | `/groups` | Any user; creator becomes owner |
+| GET | `/groups/{id}` | Active member |
+| PATCH | `/groups/{id}` | Owner/admin, or everyone when `editInfo` permits |
+| PATCH | `/groups/{id}/permissions` | Owner only |
+| POST | `/groups/{id}/members` | Owner/admin, or everyone when `addMembers` permits |
+| DELETE | `/groups/{id}/members/{userId}` | Owner/admin with role restrictions |
+| PATCH | `/groups/{id}/members/{userId}/role` | Owner only |
+| POST | `/groups/{id}/transfer-owner` | Owner only; target must be active |
+| POST | `/groups/{id}/leave` | Non-owner active member |
+| DELETE | `/groups/{id}` | Owner only; soft deletion |
+
+Creation accepts `{ name, description, memberIds, clientId }`. `clientId` is an
+idempotency key scoped to the owner. The creator plus at least two selected members
+are required, and `MAX_GROUP_MEMBERS` is enforced by an atomic capacity reservation.
+Roles are `owner`, `admin`, and `member`; group roles are independent from platform
+administrator roles.
+
+New and re-added members can access only messages/media created at or after their
+current `joinedAt`. A member who leaves or is removed loses all group history and
+media access immediately. Group deletion is soft: content remains protected for
+retention/audit purposes but no member can access or receive it.
+
 ## Health
 
 - `GET /health/live` checks that the API process is alive.

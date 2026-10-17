@@ -16,6 +16,8 @@ Every event has an ID, type, timestamp, optional correlation ID, and payload:
 - `message.read`: `{ messageId }`
 - `typing.start` / `typing.stop`: `{ conversationId }`
 - `conversation.notify`: internal REST-to-TCP notification after creation
+- `group.notify`: internal, one-use MongoDB-authorized REST-to-TCP notification;
+  browser-forged notifications are rejected
 - `call.offer`: `{ callId, conversationId, targetUserId, kind, sdp }`
 - `call.answer`: `{ callId, sdp }`
 - `call.ice`: `{ callId, candidate }`
@@ -30,6 +32,9 @@ Every event has an ID, type, timestamp, optional correlation ID, and payload:
 - `pong`
 - `conversation.created`
 - `conversation.notified`
+- `group.created`, `group.updated`, `group.member_added`, `group.member_removed`
+- `group.member_left`, `group.member_role_changed`, `group.owner_transferred`,
+  `group.deleted`
 - `message.accepted`: durable server acceptance, not recipient delivery
 - `message.created`: persisted message routed to conversation members
 - `message.delivered`: emitted only after a recipient session acknowledges receipt
@@ -42,7 +47,12 @@ Every event has an ID, type, timestamp, optional correlation ID, and payload:
 - `file.ready`, `file.progress`, `file.complete`, `file.cancelled`, `file.error`
 - `error`
 
-The server derives sender identity from TCP authentication and ignores client claims. Membership is checked before message, receipt, and typing operations. `(senderId, clientId)` makes message retries idempotent. Transient presence and typing events are not stored. Missed durable messages are recovered through REST history after reconnection.
+The server derives sender identity from TCP authentication and ignores client claims. Active membership and group send policy are checked before message, media, receipt, and typing operations. Group text/media uses the existing `message.created` event rather than a parallel message transport. Recipient sets are computed from active memberships at routing time. `(senderId, clientId)` makes message retries idempotent. Transient presence and typing events are not stored. Missed durable messages and group metadata are recovered through REST query invalidation after reconnection.
+
+Group management events cannot be authored directly by browsers. A successful REST
+mutation creates a short-lived, one-use `group_notifications` record containing the
+authoritative actor, payload, and recipients. The internal TCP publisher consumes
+that record atomically before routing the corresponding `group.*` event.
 
 `file.progress` is server-acknowledged received-byte progress, not an estimated
 browser timer. `file.complete` is emitted only after checksum validation,

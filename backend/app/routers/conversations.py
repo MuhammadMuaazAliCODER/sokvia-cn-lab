@@ -14,7 +14,7 @@ from app.tcp_server import request_tcp_event, tcp_server
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
 
-def message_out(message: dict, message_status: str = "sent", attachments: list[dict] | None = None) -> MessageOut:
+def message_out(message: dict, message_status: str = "sent", attachments: list[dict] | None = None, sender: dict | None = None) -> MessageOut:
     return MessageOut(
         id=message["_id"],
         conversation_id=message["conversation_id"],
@@ -26,6 +26,8 @@ def message_out(message: dict, message_status: str = "sent", attachments: list[d
         reply_to_id=message.get("reply_to_id"),
         status=message_status,
         attachments=attachments or [],
+        sender_name=sender.get("display_name") if sender else None,
+        sender_avatar_url=sender.get("avatar_url") if sender else None,
     )
 
 
@@ -59,8 +61,8 @@ async def create_direct(body: CreateConversationIn, user: CurrentUser, db: Db) -
             )
             await db.conversation_members.insert_many(
                 [
-                    {"_id": str(uuid4()), "conversation_id": conversation_id, "user_id": user["_id"], "role": "member", "joined_at": created_at},
-                    {"_id": str(uuid4()), "conversation_id": conversation_id, "user_id": body.member_id, "role": "member", "joined_at": created_at},
+                    {"_id": str(uuid4()), "conversation_id": conversation_id, "user_id": user["_id"], "role": "member", "active": True, "joined_at": created_at},
+                    {"_id": str(uuid4()), "conversation_id": conversation_id, "user_id": body.member_id, "role": "member", "active": True, "joined_at": created_at},
                 ]
             )
             created = True
@@ -91,7 +93,11 @@ async def create_direct(body: CreateConversationIn, user: CurrentUser, db: Db) -
 async def list_conversations(user: CurrentUser, db: Db) -> CursorPage:
     rows = await ConversationsRepository(db).list_for_user(user["_id"]); items = []
     for item in rows:
-        last = await db.messages.find_one({"conversation_id": item["_id"], "deleted_at": None}, sort=[("created_at", -1)])
+        membership = await db.conversation_members.find_one({"conversation_id": item["_id"], "user_id": user["_id"], "active": {"$ne": False}})
+        last_query: dict = {"conversation_id": item["_id"], "deleted_at": None}
+        if item["kind"] == "group" and membership:
+            last_query["created_at"] = {"$gte": membership["joined_at"]}
+        last = await db.messages.find_one(last_query, sort=[("created_at", -1)])
         if item["kind"] == "direct":
             ids = await ConversationsRepository(db).member_ids(item["_id"]); ids.discard(user["_id"])
             other = await db.users.find_one({"_id": next(iter(ids), "")})
@@ -111,6 +117,8 @@ async def list_conversations(user: CurrentUser, db: Db) -> CursorPage:
             "sender_id": {"$ne": user["_id"]},
             "deleted_at": None,
         }
+        if item["kind"] == "group" and membership:
+            unread_query["created_at"] = {"$gte": membership["joined_at"]}
         if read_ids:
             unread_query["_id"] = {"$nin": read_ids}
         unread_count = await db.messages.count_documents(unread_query)
@@ -125,7 +133,14 @@ async def list_conversations(user: CurrentUser, db: Db) -> CursorPage:
 @router.get("/{conversation_id}/messages", response_model=CursorPage)
 async def list_messages(conversation_id: str, user: CurrentUser, db: Db, cursor: datetime | None = None, limit: int = Query(default=50, ge=1, le=100)) -> CursorPage:
     await require_member(db, conversation_id, user["_id"])
-    rows, next_cursor = await MessagesRepository(db).history(conversation_id, cursor, limit)
+    conversation = await db.conversations.find_one({"_id": conversation_id, "deleted_at": None})
+    if not conversation:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    joined_after = None
+    if conversation.get("kind") == "group":
+        membership = await db.conversation_members.find_one({"conversation_id": conversation_id, "user_id": user["_id"], "active": {"$ne": False}})
+        joined_after = membership.get("joined_at") if membership else None
+    rows, next_cursor = await MessagesRepository(db).history(conversation_id, cursor, limit, joined_after)
     output = []
     for item in rows:
         item_status = "sent"
@@ -141,7 +156,8 @@ async def list_messages(conversation_id: str, user: CurrentUser, db: Db, cursor:
         ).to_list(20)
         for attachment in attachments:
             attachment["id"] = attachment.pop("_id")
-        output.append(message_out(item, item_status, attachments))
+        sender = await db.users.find_one({"_id": item["sender_id"]}, {"display_name": 1, "avatar_url": 1}) if conversation.get("kind") == "group" else None
+        output.append(message_out(item, item_status, attachments, sender))
     return CursorPage(items=output, next_cursor=next_cursor)
 
 

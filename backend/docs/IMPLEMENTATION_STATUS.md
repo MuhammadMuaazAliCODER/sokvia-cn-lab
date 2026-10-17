@@ -57,9 +57,23 @@
 - Automated two-browser WebRTC audio/video track validation using Chromium fake
   media devices. Physical two-device media quality/NAT testing remains pending.
 
-## Outside Phases 10, 11, and 12
+## Phase 13 complete automated functionality
 
-- Group-chat workflows.
+- Persistent groups in the existing conversation/message collections.
+- Idempotent creation, configurable size limit, active membership lifecycle, and
+  owner/admin/member authorization.
+- Real-time group text, typing, receipts, unread state, image/video/document/voice
+  media, sender identity, and multi-session fan-out through the native TCP router.
+- Group details, avatars, permissions, add/remove/leave, role changes, ownership
+  transfer, and owner-only soft deletion.
+- Join-time history/media policy and immediate access revocation after removal.
+- One-use database-authorized management notifications that reject forged events.
+- Cursor history loading with duplicate removal and scroll preservation.
+- Four-user Playwright coverage for real-time delivery, persistence, add/remove,
+  role restrictions, ownership transfer, leave, and authorization denial.
+
+## Outside Phases 10–13
+
 - Production TURN deployment and physical cross-network call validation.
 - Remaining admin mutations, reports, audit-log workflows, and operational settings.
 

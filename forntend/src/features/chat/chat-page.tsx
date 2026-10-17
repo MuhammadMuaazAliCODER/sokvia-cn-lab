@@ -16,6 +16,7 @@ import { NewChatDialog } from './new-chat-dialog';
 import { MediaQueue, type PendingMedia, validateFiles, VoiceNoteComposer } from '../media/media-composer';
 import { MediaGallery, MediaMessage } from '../media/media-message';
 import { callController } from '../calls/call-controller';
+import { GroupDetails } from '../groups/group-details';
 
 const EMPTY_MESSAGES: Message[] = [];
 const EMPTY_USER_IDS: string[] = [];
@@ -45,6 +46,12 @@ export function ChatPage() {
       const event = (raw as CustomEvent<WsEnvelope>).detail;
       if (event.type === 'conversation.created' || event.type === 'connection.ready') {
         void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      }
+      if (event.type.startsWith('group.')) {
+        const payload = event.payload as { groupId?: string; userId?: string };
+        void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+        if (payload.groupId) void queryClient.invalidateQueries({ queryKey: ['group', payload.groupId] });
+        if (payload.groupId === selected && (event.type === 'group.deleted' || ((event.type === 'group.member_removed' || event.type === 'group.member_left') && payload.userId === currentUserId))) setSelected(null);
       }
       if (event.type === 'connection.ready') {
         void queryClient.invalidateQueries({ queryKey: ['messages'] });
@@ -112,7 +119,7 @@ export function ChatPage() {
 }
 
 function ConversationRow({ conversation, online, active, onClick }: { conversation: Conversation; online?: boolean; active: boolean; onClick: () => void }) {
-  return <button onClick={onClick} className={cn('group relative flex w-full items-center gap-3 rounded-2xl px-3 py-3.5 text-left transition hover:bg-[var(--panel-2)]',active&&'bg-[var(--panel-2)] shadow-[inset_3px_0_0_var(--brand)]')}><span className="relative grid size-12 shrink-0 place-items-center rounded-[18px] bg-[linear-gradient(145deg,var(--panel-soft),var(--panel-2))] font-bold text-[var(--text)] ring-1 ring-inset ring-white/5">{initials(conversation.title)}{online&&<span className="absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full border-[3px] border-[var(--panel)] bg-[var(--brand)]"/>}</span><span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><strong className="truncate text-[13px]">{conversation.title}</strong><span className="text-[10px] muted">{conversation.lastMessageAt?new Date(conversation.lastMessageAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):''}</span></span><span className="mt-1.5 flex items-center justify-between gap-2"><span className="truncate text-xs muted">{conversation.lastMessage||'Start the conversation'}</span>{conversation.unreadCount>0&&<span className="grid min-w-5 place-items-center rounded-full bg-[var(--brand)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--brand-ink)]">{conversation.unreadCount}</span>}</span></span></button>;
+  return <button onClick={onClick} className={cn('group relative flex w-full items-center gap-3 rounded-2xl px-3 py-3.5 text-left transition hover:bg-[var(--panel-2)]',active&&'bg-[var(--panel-2)] shadow-[inset_3px_0_0_var(--brand)]')}><span className="relative grid size-12 shrink-0 place-items-center overflow-hidden rounded-[18px] bg-[linear-gradient(145deg,var(--panel-soft),var(--panel-2))] font-bold text-[var(--text)] ring-1 ring-inset ring-white/5">{conversation.avatarUrl?<img src={conversation.avatarUrl} alt="" className="size-full object-cover"/>:initials(conversation.title)}{online&&<span className="absolute -bottom-0.5 -right-0.5 size-3.5 rounded-full border-[3px] border-[var(--panel)] bg-[var(--brand)]"/>}</span><span className="min-w-0 flex-1"><span className="flex items-center justify-between gap-2"><strong className="truncate text-[13px]">{conversation.title}</strong><span className="text-[10px] muted">{conversation.lastMessageAt?new Date(conversation.lastMessageAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):''}</span></span><span className="mt-1.5 flex items-center justify-between gap-2"><span className="truncate text-xs muted">{conversation.lastMessage||'Start the conversation'}</span>{conversation.unreadCount>0&&<span className="grid min-w-5 place-items-center rounded-full bg-[var(--brand)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--brand-ink)]">{conversation.unreadCount}</span>}</span></span></button>;
 }
 
 function ConversationPanel({ conversation, back }: { conversation: Conversation; back: () => void }) {
@@ -129,22 +136,39 @@ function ConversationPanel({ conversation, back }: { conversation: Conversation;
   const [mediaError, setMediaError] = useState('');
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
+  const [groupDetailsOpen, setGroupDetailsOpen] = useState(false);
+  const [olderMessages, setOlderMessages] = useState<Message[]>([]);
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
+  const [olderRequested, setOlderRequested] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState('');
   const messages = useQuery({ queryKey: ['messages', conversation.id], queryFn: () => chatService.messages(conversation.id), retry: 1 });
   const bottomRef = useRef<HTMLDivElement>(null);
+  const historyRef = useRef<HTMLDivElement>(null);
+  const preserveScrollRef = useRef(false);
   const typingTimer = useRef<number | undefined>(undefined);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const all = useMemo(() => {
-    const merged = [...(messages.data?.items || []), ...live];
+    const merged = [...olderMessages, ...(messages.data?.items || []), ...live];
     const unique = new Map<string, Message>();
     for (const message of merged) {
       const key = message.clientId || message.id;
       unique.set(key, { ...unique.get(key), ...message });
     }
     return [...unique.values()].sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime());
-  }, [live, messages.data]);
+  }, [live, messages.data, olderMessages]);
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [all.length]);
+  useEffect(() => {
+    setOlderMessages([]);
+    setOlderCursor(null);
+    setOlderRequested(false);
+    setOlderError('');
+  }, [conversation.id]);
+  useEffect(() => {
+    if (preserveScrollRef.current) return;
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [all.length]);
   useEffect(() => {
     for (const message of all) {
       if (message.senderId !== user.id && !message.id.startsWith('local-')) websocketManager.sendReceipt('message.read', message.id);
@@ -192,15 +216,44 @@ function ConversationPanel({ conversation, back }: { conversation: Conversation;
     });
   };
 
-  return <div className="flex h-full flex-col bg-[var(--chat-bg)]" onDragOver={(event)=>{event.preventDefault();event.dataTransfer.dropEffect='copy'}} onDrop={(event)=>{event.preventDefault();chooseFiles([...event.dataTransfer.files])}}><header className="flex h-[72px] items-center gap-3 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_94%,transparent)] px-4 backdrop-blur-xl sm:px-5"><Button variant="ghost" className="size-9 p-0 md:hidden" onClick={back} aria-label="Back to conversations"><ArrowLeft className="size-5"/></Button><span className="relative grid size-11 place-items-center rounded-[17px] bg-[linear-gradient(145deg,var(--panel-soft),var(--panel-2))] text-sm font-bold ring-1 ring-inset ring-white/5">{initials(conversation.title)}{conversation.online&&<span className="absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-[var(--panel)] bg-[var(--brand)]"/>}</span><div className="min-w-0 flex-1"><h2 className="truncate text-[15px] font-semibold">{conversation.title}</h2><p className={cn('mt-0.5 text-[11px]',conversation.online?'text-[var(--brand)]':'muted')}>{typing.length?'Typing…':conversation.online?'Active now':'Offline'}</p></div><div className="flex items-center gap-1"><Button variant="ghost" className="size-10 rounded-xl p-0" onClick={()=>setGalleryOpen(true)} aria-label="Open media gallery"><GalleryHorizontal className="size-[18px]"/></Button><Button variant="ghost" className="size-10 rounded-xl p-0" disabled={!conversation.participantId||connectionStatus!=='connected'} onClick={()=>startCall('audio')} aria-label="Start audio call"><Phone className="size-[18px]"/></Button><Button variant="ghost" className="size-10 rounded-xl p-0" disabled={!conversation.participantId||connectionStatus!=='connected'} onClick={()=>startCall('video')} aria-label="Start video call"><Video className="size-[18px]"/></Button><Button variant="ghost" className="hidden size-10 rounded-xl p-0 sm:inline-flex" aria-label="More conversation options"><MoreHorizontal className="size-5"/></Button></div></header>
-    <div role="log" aria-label="Message history" aria-live="polite" className="chat-canvas scrollbar-thin flex-1 overflow-y-auto p-4 sm:p-6">{messages.isLoading?<LoadingBlock/>:messages.isError?<ErrorState title="Messages unavailable" detail={toApiProblem(messages.error).message} retry={()=>void messages.refetch()}/>:all.length?<div className="mx-auto flex max-w-[840px] flex-col gap-2">{all.map((message,index)=>{const previous=all[index-1];const showDate=!previous||new Date(previous.createdAt).toDateString()!==new Date(message.createdAt).toDateString();return <div key={message.clientId || message.id}>{showDate&&<div className="my-5 flex items-center gap-3" aria-label={new Date(message.createdAt).toLocaleDateString()}><span className="h-px flex-1 bg-[var(--border)]"/><span className="rounded-full border border-[var(--border)] bg-[var(--panel)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[.12em] muted">{formatDay(message.createdAt)}</span><span className="h-px flex-1 bg-[var(--border)]"/></div>}<MessageBubble message={message} own={message.senderId===user.id} retry={()=>void send(message.body,message.clientId)}/></div>})}<div ref={bottomRef}/></div>:<div className="grid h-full place-items-center text-center"><div><span className="mx-auto grid size-16 place-items-center rounded-3xl border border-[var(--border)] bg-[var(--panel)]"><MessageCircleMore className="size-7 text-[var(--brand)]"/></span><p className="mt-4 font-semibold">Begin your conversation</p><p className="mt-1 text-xs muted">Messages are delivered in real time.</p></div></div>}</div>
+  const loadOlder = async () => {
+    const cursor = olderRequested ? olderCursor : messages.data?.nextCursor || null;
+    if (!cursor || loadingOlder) return;
+    const viewport = historyRef.current;
+    const previousHeight = viewport?.scrollHeight || 0;
+    const previousTop = viewport?.scrollTop || 0;
+    preserveScrollRef.current = true;
+    setLoadingOlder(true);
+    setOlderError('');
+    try {
+      const page = await chatService.messages(conversation.id, cursor);
+      setOlderMessages((current) => [...page.items, ...current]);
+      setOlderCursor(page.nextCursor || null);
+      setOlderRequested(true);
+      requestAnimationFrame(() => {
+        if (viewport) viewport.scrollTop = previousTop + viewport.scrollHeight - previousHeight;
+        preserveScrollRef.current = false;
+      });
+    } catch (error) {
+      preserveScrollRef.current = false;
+      setOlderError(toApiProblem(error).message);
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const hasOlder = olderRequested ? Boolean(olderCursor) : Boolean(messages.data?.nextCursor);
+
+  return <div className="flex h-full flex-col bg-[var(--chat-bg)]" onDragOver={(event)=>{event.preventDefault();event.dataTransfer.dropEffect='copy'}} onDrop={(event)=>{event.preventDefault();chooseFiles([...event.dataTransfer.files])}}><header className="flex h-[72px] items-center gap-3 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_94%,transparent)] px-4 backdrop-blur-xl sm:px-5"><Button variant="ghost" className="size-9 p-0 md:hidden" onClick={back} aria-label="Back to conversations"><ArrowLeft className="size-5"/></Button><span className="relative grid size-11 place-items-center overflow-hidden rounded-[17px] bg-[linear-gradient(145deg,var(--panel-soft),var(--panel-2))] text-sm font-bold ring-1 ring-inset ring-white/5">{conversation.avatarUrl?<img src={conversation.avatarUrl} alt="" className="size-full object-cover"/>:initials(conversation.title)}{conversation.online&&<span className="absolute -bottom-0.5 -right-0.5 size-3 rounded-full border-2 border-[var(--panel)] bg-[var(--brand)]"/>}</span><div className="min-w-0 flex-1"><h2 className="truncate text-[15px] font-semibold">{conversation.title}</h2><p className={cn('mt-0.5 text-[11px]',conversation.online?'text-[var(--brand)]':'muted')}>{typing.length?'Typing…':conversation.kind==='group'?'Group conversation':conversation.online?'Active now':'Offline'}</p></div><div className="flex items-center gap-1"><Button variant="ghost" className="size-10 rounded-xl p-0" onClick={()=>setGalleryOpen(true)} aria-label="Open media gallery"><GalleryHorizontal className="size-[18px]"/></Button><Button variant="ghost" className="size-10 rounded-xl p-0" disabled={!conversation.participantId||connectionStatus!=='connected'} onClick={()=>startCall('audio')} aria-label="Start audio call"><Phone className="size-[18px]"/></Button><Button variant="ghost" className="size-10 rounded-xl p-0" disabled={!conversation.participantId||connectionStatus!=='connected'} onClick={()=>startCall('video')} aria-label="Start video call"><Video className="size-[18px]"/></Button>{conversation.kind==='group'&&<Button variant="ghost" className="size-10 rounded-xl p-0" onClick={()=>setGroupDetailsOpen(true)} aria-label="Open group details"><MoreHorizontal className="size-5"/></Button>}</div></header>
+    <div ref={historyRef} role="log" aria-label="Message history" aria-live="polite" className="chat-canvas scrollbar-thin flex-1 overflow-y-auto p-4 sm:p-6">{messages.isLoading?<LoadingBlock/>:messages.isError?<ErrorState title="Messages unavailable" detail={toApiProblem(messages.error).message} retry={()=>void messages.refetch()}/>:all.length?<div className="mx-auto flex max-w-[840px] flex-col gap-2">{hasOlder&&<div className="mb-2 flex justify-center"><Button variant="ghost" className="rounded-full border border-[var(--border)] bg-[var(--panel)] px-4 text-xs" disabled={loadingOlder} onClick={()=>void loadOlder()}>{loadingOlder?'Loading earlier messages…':'Load earlier messages'}</Button></div>}{olderError&&<div role="alert" className="mb-2 flex items-center justify-center gap-2 text-xs text-[var(--danger)]"><AlertCircle className="size-3.5"/>{olderError}<button className="font-semibold underline" onClick={()=>void loadOlder()}>Retry</button></div>}{all.map((message,index)=>{const previous=all[index-1];const showDate=!previous||new Date(previous.createdAt).toDateString()!==new Date(message.createdAt).toDateString();const own=message.senderId===user.id;return <div key={message.clientId || message.id}>{showDate&&<div className="my-5 flex items-center gap-3" aria-label={new Date(message.createdAt).toLocaleDateString()}><span className="h-px flex-1 bg-[var(--border)]"/><span className="rounded-full border border-[var(--border)] bg-[var(--panel)] px-3 py-1 text-[10px] font-semibold uppercase tracking-[.12em] muted">{formatDay(message.createdAt)}</span><span className="h-px flex-1 bg-[var(--border)]"/></div>}<MessageBubble message={message} own={own} showSender={conversation.kind==='group'&&!own&&(!previous||previous.senderId!==message.senderId||showDate)} retry={()=>void send(message.body,message.clientId)}/></div>})}<div ref={bottomRef}/></div>:<div className="grid h-full place-items-center text-center"><div><span className="mx-auto grid size-16 place-items-center rounded-3xl border border-[var(--border)] bg-[var(--panel)]"><MessageCircleMore className="size-7 text-[var(--brand)]"/></span><p className="mt-4 font-semibold">Begin your conversation</p><p className="mt-1 text-xs muted">Messages are delivered in real time.</p></div></div>}</div>
     <div className="shrink-0 border-t border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_96%,transparent)] p-2 backdrop-blur-xl sm:px-5 sm:py-4"><div className="mx-auto max-w-[840px]">{pendingMedia.length>0&&<MediaQueue conversationId={conversation.id} items={pendingMedia} onChange={setPendingMedia}/>} {voiceOpen&&<VoiceNoteComposer conversationId={conversation.id} onClose={()=>setVoiceOpen(false)}/>} {(sendError||mediaError)&&<div role="alert" className="mb-2 flex items-center gap-2 rounded-xl bg-[color-mix(in_srgb,var(--danger)_10%,transparent)] px-3 py-2 text-xs text-[var(--danger)]"><AlertCircle className="size-4"/>{sendError||mediaError}</div>}<input ref={fileInputRef} type="file" multiple className="sr-only" accept={['image/*','video/*','.pdf','.txt','.zip','.docx'].join(',')} onChange={(event)=>{chooseFiles([...(event.target.files||[])]);event.target.value=''}}/><div className="flex items-center gap-1.5 rounded-[22px] border border-[var(--border)] bg-[var(--panel-2)] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,.12)] focus-within:border-[color-mix(in_srgb,var(--brand)_45%,var(--border))] sm:items-end sm:gap-2"><Button variant="ghost" className="size-10 shrink-0 rounded-2xl p-0" onClick={()=>fileInputRef.current?.click()} aria-label="Add attachment"><Paperclip className="size-[18px]"/></Button><div className="min-w-0 flex-1 py-1.5"><textarea value={draft} onChange={(event)=>changeDraft(event.target.value)} onKeyDown={(event)=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();void send(draft);}}} rows={1} placeholder={connectionStatus==='connected'?'Write a message…':'Waiting for connection…'} aria-label={`Message ${conversation.title}`} className="max-h-32 min-h-6 w-full resize-none bg-transparent px-1 text-sm leading-6 outline-none placeholder:muted"/><div className="mt-1 hidden items-center gap-1 sm:flex"><Button variant="ghost" className="size-7 rounded-lg p-0" aria-label="Add emoji"><Smile className="size-4"/></Button><Button variant="ghost" className="size-7 rounded-lg p-0" onClick={()=>fileInputRef.current?.click()} aria-label="Add image"><Image className="size-4"/></Button></div></div>{draft.trim()?<Button className="size-10 shrink-0 rounded-2xl p-0" disabled={connectionStatus!=='connected'} onClick={()=>void send(draft)} aria-label="Send message"><Send className="size-[18px]"/></Button>:<Button variant="ghost" className="size-10 shrink-0 rounded-2xl p-0" onClick={()=>setVoiceOpen(true)} aria-label="Record voice note"><Mic className="size-[18px]"/></Button>}</div><p className="mt-2 hidden px-2 text-[10px] muted sm:block">{connectionStatus==='connected'?'Enter to send · Drop files anywhere in this chat':`Messaging is ${connectionStatus}`}</p></div></div>
     {galleryOpen&&<MediaGallery conversationId={conversation.id} onClose={()=>setGalleryOpen(false)}/>} 
+    {conversation.kind==='group'&&<GroupDetails groupId={conversation.id} open={groupDetailsOpen} onClose={()=>setGroupDetailsOpen(false)} onRemoved={back}/>}
   </div>;
 }
 
-function MessageBubble({message,own,retry}:{message:Message;own:boolean;retry:()=>void}) {
-  return <div className={cn('w-fit max-w-[78%] rounded-[20px] px-3.5 py-2.5 text-sm leading-5 shadow-[0_5px_16px_rgba(0,0,0,.08)]',own?'ml-auto rounded-br-md bg-[var(--brand)] text-[var(--brand-ink)]':'rounded-bl-md border border-[var(--border)] bg-[var(--panel)]',message.status==='failed'&&'ring-1 ring-[var(--danger)]')}>{message.attachments?.map(attachment=><div key={attachment.id} className="mb-2"><MediaMessage attachment={attachment}/></div>)}<p className="whitespace-pre-wrap break-words">{message.body}</p><span className="mt-1 flex items-center justify-end gap-1 text-[9px] font-medium opacity-65">{new Date(message.createdAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}{own&&<MessageState message={message} retry={retry}/>}</span></div>;
+function MessageBubble({message,own,showSender,retry}:{message:Message;own:boolean;showSender?:boolean;retry:()=>void}) {
+  return <div className={cn('w-fit max-w-[78%] rounded-[20px] px-3.5 py-2.5 text-sm leading-5 shadow-[0_5px_16px_rgba(0,0,0,.08)]',own?'ml-auto rounded-br-md bg-[var(--brand)] text-[var(--brand-ink)]':'rounded-bl-md border border-[var(--border)] bg-[var(--panel)]',message.status==='failed'&&'ring-1 ring-[var(--danger)]')}>{showSender&&<div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold text-[var(--violet)]">{message.senderAvatarUrl&&<img src={message.senderAvatarUrl} alt="" className="size-4 rounded-full object-cover"/>}{message.senderName||'Group member'}</div>}{message.attachments?.map(attachment=><div key={attachment.id} className="mb-2"><MediaMessage attachment={attachment}/></div>)}<p className="whitespace-pre-wrap break-words">{message.body}</p><span className="mt-1 flex items-center justify-end gap-1 text-[9px] font-medium opacity-65">{new Date(message.createdAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}{own&&<MessageState message={message} retry={retry}/>}</span></div>;
 }
 
 function formatDay(value: string) {

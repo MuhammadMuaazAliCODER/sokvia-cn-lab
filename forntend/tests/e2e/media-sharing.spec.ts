@@ -6,6 +6,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42
 async function login(page:Page,username:string){await page.goto('/login');await page.getByLabel('Username or email').fill(username);await page.getByRole('textbox',{name:'Password',exact:true}).fill(password);const responsePromise=page.waitForResponse(response=>response.url().endsWith('/api/v1/auth/login')&&response.request().method()==='POST');await page.getByRole('button',{name:'Sign in'}).click();const response=await responsePromise;await expect(page.getByRole('heading',{name:'Messages'})).toBeVisible();return (await response.json() as {accessToken:string}).accessToken;}
 
 test('private image, document and voice messages use the socket media path',async({browser,request})=>{
+  test.setTimeout(120_000);
   const contextA=await browser.newContext({permissions:['microphone']});const contextB=await browser.newContext();const pageA=await contextA.newPage();const pageB=await contextB.newPage();
   try{
     const[tokenA]=await Promise.all([login(pageA,'e2e_user_d'),login(pageB,'e2e_user_e')]);

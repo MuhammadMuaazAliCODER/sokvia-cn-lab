@@ -318,9 +318,14 @@ recorded conversation and participant.
 
 ### Groups
 
-The Groups screen displays and opens real authorized group conversations returned by
-the server. Group creation, member/owner roles, leave, and moderation controls remain
-disabled at the product level until the full backend group contract exists.
+The Groups screen displays real authorized conversations and provides a production
+create flow with server user search, multi-member selection, description, and avatar.
+Group chat reuses the message/media/voice pipeline and adds sender identity, unread
+updates, cursor-based older-history loading, and scroll preservation. The details
+drawer supports member search/add/remove, owner/admin/member roles, ownership
+transfer, permissions, avatar/details editing, media gallery, leave, and soft delete.
+All controls are backed by server authorization; hidden UI is never treated as the
+permission boundary.
 
 ## State management
 

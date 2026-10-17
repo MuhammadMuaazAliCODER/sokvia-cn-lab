@@ -64,6 +64,37 @@ export interface Message {
   replyToId?: string;
   status: MessageStatus;
   attachments?: Attachment[];
+  senderName?: string;
+  senderAvatarUrl?: string;
+}
+
+export type GroupRole = 'owner' | 'admin' | 'member';
+export interface GroupPermissions {
+  addMembers: 'admins' | 'everyone';
+  editInfo: 'admins' | 'everyone';
+  sendMessages: 'admins' | 'everyone';
+}
+export interface GroupMember {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarUrl?: string;
+  role: GroupRole;
+  online: boolean;
+  joinedAt: string;
+}
+export interface Group {
+  id: string;
+  name: string;
+  description: string;
+  avatarUrl?: string;
+  ownerId: string;
+  createdAt: string;
+  updatedAt: string;
+  memberCount: number;
+  currentUserRole: GroupRole;
+  permissions: GroupPermissions;
+  members: GroupMember[];
 }
 
 export interface MessageReceipt {

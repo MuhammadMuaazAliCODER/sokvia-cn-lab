@@ -14,6 +14,7 @@ COLLECTIONS = (
     "users", "sessions", "conversations", "conversation_members", "messages",
     "message_receipts", "attachments", "calls", "email_otps", "reports",
     "admin_audit_logs", "system_events", "system_settings", "ws_tickets",
+    "group_notifications",
 )
 
 
@@ -73,13 +74,13 @@ class MongoManager:
         await db.conversation_members.create_indexes([
             IndexModel([("conversation_id", ASCENDING), ("user_id", ASCENDING)], unique=True, name="uq_membership"),
             IndexModel([("user_id", ASCENDING), ("joined_at", DESCENDING)], name="memberships_user"),
+            IndexModel([("conversation_id", ASCENDING), ("active", ASCENDING), ("role", ASCENDING)], name="group_active_roles"),
         ])
-        await db.conversations.create_index(
-            [("direct_key", ASCENDING)],
-            unique=True,
-            sparse=True,
-            name="uq_direct_conversation",
-        )
+        await db.conversations.create_indexes([
+            IndexModel([("direct_key", ASCENDING)], unique=True, sparse=True, name="uq_direct_conversation"),
+            IndexModel([("creation_key", ASCENDING)], unique=True, sparse=True, name="uq_group_creation"),
+            IndexModel([("kind", ASCENDING), ("deleted_at", ASCENDING), ("updated_at", DESCENDING)], name="groups_active"),
+        ])
         await db.messages.create_indexes([
             IndexModel([("conversation_id", ASCENDING), ("created_at", DESCENDING)], name="message_history"),
             IndexModel([("sender_id", ASCENDING), ("client_id", ASCENDING)], unique=True, name="uq_message_client"),
@@ -100,6 +101,9 @@ class MongoManager:
             [("expires_at", ASCENDING)],
             expireAfterSeconds=0,
             name="ttl_ws_tickets",
+        )
+        await db.group_notifications.create_index(
+            [("expires_at", ASCENDING)], expireAfterSeconds=0, name="ttl_group_notifications"
         )
         await db.reports.create_index([("status", ASCENDING), ("created_at", DESCENDING)], name="reports_queue")
         await db.admin_audit_logs.create_index([("created_at", DESCENDING), ("actor_id", ASCENDING)], name="audit_search")

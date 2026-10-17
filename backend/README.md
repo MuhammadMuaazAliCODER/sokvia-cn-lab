@@ -35,7 +35,8 @@ The backend provides:
 
 - REST authentication, email verification, password recovery, and session rotation
 - User discovery and editable user profiles
-- Direct-conversation creation, metadata, history, and unread counts
+- Direct and group conversation creation, metadata, history, and unread counts
+- Group roles, membership lifecycle, permissions, ownership transfer, and deletion
 - Native WebSocket-to-TCP transport bridging
 - Threaded TCP routing for messages, receipts, typing, presence, media, and calls
 - MongoDB persistence and indexes
@@ -113,6 +114,7 @@ backend/
 │   │   ├── auth.py               Auth, OTP, refresh, recovery, WS tickets
 │   │   ├── users.py              Current user, profile update, discovery
 │   │   ├── conversations.py      Conversations and message history
+│   │   ├── groups.py             Group metadata, membership, roles, permissions
 │   │   ├── media.py              Profile upload, grants, proxy, gallery, delete
 │   │   ├── calls.py              ICE configuration and call history
 │   │   └── admin.py              Sokvia Control data
@@ -222,6 +224,7 @@ credentials.
 | `CLOUDINARY_UPLOAD_TIMEOUT_SECONDS` | Upstream request timeout |
 | `MEDIA_CHUNK_BYTES` | Binary TCP chunk limit |
 | `MEDIA_TRANSFER_TIMEOUT_SECONDS` | Incomplete-transfer timeout |
+| `MAX_GROUP_MEMBERS` | Maximum active members, including the owner |
 
 ### Native TCP and WebRTC
 
@@ -468,15 +471,19 @@ Test coverage includes:
 - Four-client messaging
 - Concurrent socket media, cancellation, failure, and ordering
 - TCP call authorization and lifecycle
+- Group schemas, role/send policy, join-time history/media authorization, and
+  internal-publisher fan-out exclusion
 - Live authenticated Cloudinary upload/delete
 
 External integration tests need real network access and configured credentials. If a
 sandbox blocks DNS to Atlas or Cloudinary, report the suite as blocked. Do not convert
 external failure into fake success or silently enable mocks.
 
-Latest local verification for the current changes: Ruff passed and the application
-compiled successfully. Frontend Playwright also completed a real two-browser messaging
-flow through FastAPI, WebSocket, native TCP, and MongoDB.
+Latest local verification for the current changes: Ruff and Python compilation passed,
+and **27/27 Pytest tests passed**. Playwright completed real call, group, private
+messaging, media, and public flows through FastAPI, WebSocket, native TCP, MongoDB,
+and Cloudinary. External provider latency can still make a combined browser run
+flaky; isolated data is always cleaned through the guarded E2E scripts.
 
 ## Deployment
 
@@ -499,6 +506,7 @@ After deployment, verify all of the following:
 8. WebRTC offer/answer/ICE and termination
 9. Profile update and profile-avatar proxy
 10. Call history
+11. Four-user group creation, delivery, roles, ownership transfer, leave, and removal
 
 REST health does not prove persistent WebSocket/TCP functionality. Serverless/edge
 platform behavior must be verified explicitly after every real-time deployment.

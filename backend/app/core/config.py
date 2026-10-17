@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     )
     call_ring_timeout_seconds: int = 30
     call_max_per_minute: int = 5
+    max_group_members: int = Field(100, validation_alias="MAX_GROUP_MEMBERS")
     otp_expiry_minutes: int = 10
     otp_resend_seconds: int = 60
     otp_max_attempts: int = 5
@@ -57,6 +58,13 @@ class Settings(BaseSettings):
     def validate_call_timeout(cls, value: int) -> int:
         if not 10 <= value <= 120:
             raise ValueError("CALL_RING_TIMEOUT_SECONDS must be between 10 and 120")
+        return value
+
+    @field_validator("max_group_members")
+    @classmethod
+    def validate_group_size(cls, value: int) -> int:
+        if not 3 <= value <= 500:
+            raise ValueError("MAX_GROUP_MEMBERS must be between 3 and 500")
         return value
 
     @model_validator(mode="after")

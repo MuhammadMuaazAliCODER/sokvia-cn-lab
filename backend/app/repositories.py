@@ -91,17 +91,17 @@ class ConversationsRepository:
     def __init__(self, db: Any): self.db = db
 
     async def is_member(self, conversation_id: str, user_id: str) -> bool:
-        return await self.db.conversation_members.find_one({"conversation_id": conversation_id, "user_id": user_id}) is not None
+        return await self.db.conversation_members.find_one({"conversation_id": conversation_id, "user_id": user_id, "active": {"$ne": False}}) is not None
 
     async def member_ids(self, conversation_id: str) -> set[str]:
-        rows = await self.db.conversation_members.find({"conversation_id": conversation_id}, {"user_id": 1}).to_list(None)
+        rows = await self.db.conversation_members.find({"conversation_id": conversation_id, "active": {"$ne": False}}, {"user_id": 1}).to_list(None)
         return {row["user_id"] for row in rows}
 
     async def list_for_user(self, user_id: str) -> list[dict]:
-        memberships = await self.db.conversation_members.find({"user_id": user_id}).sort("joined_at", -1).to_list(100)
+        memberships = await self.db.conversation_members.find({"user_id": user_id, "active": {"$ne": False}}).sort("joined_at", -1).to_list(100)
         ids = [item["conversation_id"] for item in memberships]
         if not ids: return []
-        return await self.db.conversations.find({"_id": {"$in": ids}}).to_list(100)
+        return await self.db.conversations.find({"_id": {"$in": ids}, "deleted_at": None}).to_list(100)
 
 
 class MessagesRepository:
@@ -114,9 +114,12 @@ class MessagesRepository:
         await self.collection.insert_one(document)
         return document
 
-    async def history(self, conversation_id: str, cursor: datetime | None, limit: int) -> tuple[list[dict], str | None]:
+    async def history(self, conversation_id: str, cursor: datetime | None, limit: int, joined_after: datetime | None = None) -> tuple[list[dict], str | None]:
         query: dict[str, Any] = {"conversation_id": conversation_id, "deleted_at": None}
-        if cursor: query["created_at"] = {"$lt": cursor}
+        created_at: dict[str, datetime] = {}
+        if cursor: created_at["$lt"] = cursor
+        if joined_after: created_at["$gte"] = joined_after
+        if created_at: query["created_at"] = created_at
         rows = await self.collection.find(query).sort("created_at", -1).limit(limit + 1).to_list(limit + 1)
         has_more = len(rows) > limit
         rows = rows[:limit]

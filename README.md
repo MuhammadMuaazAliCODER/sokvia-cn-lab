@@ -320,7 +320,8 @@ session belonging to authorized recipients.
 | 10 | Reliable private messaging and native socket verification | Complete |
 | 11 | Media sharing and secure delivery | Core complete |
 | 12 | Real-time audio/video calling | Core implementation complete |
-| Current | Contacts, profile, call history, navigation, UI polish | Complete locally |
+| 13 | Real-time group chat and group management | Complete locally |
+| Current | Deployment and physical-device acceptance | Pending redeploy/manual validation |
 
 ## Current implementation status
 
@@ -334,14 +335,13 @@ session belonging to authorized recipients.
 - Images, videos, documents, media gallery, downloads, and voice messages
 - Authenticated Cloudinary storage and authorized backend proxy delivery
 - Real WebRTC call state/signaling foundation and persisted call history
+- Persistent real-time group chat, roles, membership, settings, media, and history
 - Responsive Contacts, Calls, Groups, Profile, Settings, and navigation screens
 - Profile name/avatar updates and secure profile-based logout
 - Sokvia Control routing, overview metrics, activity chart, and unavailable states
 
 ### Partially complete
 
-- Groups: authorized groups display and open correctly; creation, membership, roles,
-  ownership, leave, and moderation workflows require the full backend group contract.
 - Message actions: backend supports a reply reference, but complete reply/edit/delete UI
   and server operations remain.
 - Admin: overview and resource foundations exist; production-grade mutation tables,
@@ -366,7 +366,8 @@ Latest verified in this workspace:
 - **19/19** Vitest tests passed
 - TypeScript strict typecheck passed
 - Vite production build passed
-- Real two-browser private messaging Playwright test passed
+- Four-user group creation/messaging/membership Playwright test passed
+- Calls, private messaging, media, and public-route Playwright regressions passed
 
 The browser suite uses an isolated backend, native TCP port, Vite port, and an
 `_e2e` MongoDB database. Setup/cleanup scripts refuse unsafe database names.
@@ -376,14 +377,16 @@ The browser suite uses an isolated backend, native TCP port, Vite port, and an
 ```bash
 cd backend
 ruff check app tests
-pytest -m 'not integration'
-pytest -m integration
+pytest
 ```
 
 Ruff and Python compilation passed in the latest local verification. External
 integration tests require network access to MongoDB Atlas and Cloudinary. A restricted
 sandbox can block DNS even when the application and credentials are correct; such a
 run must be reported as blocked, never as passed.
+
+Latest backend result: **27/27 Pytest tests passed**, including native TCP, Atlas,
+Cloudinary, calls, group authorization, group media policy, and fan-out ordering.
 
 ## Security model
 

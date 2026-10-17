@@ -21,7 +21,7 @@ export default defineConfig({
     use: { baseURL: 'http://127.0.0.1:5274', trace: 'on-first-retry' },
     webServer: [
         {
-            command: "ENVIRONMENT=test MONGODB_DATABASE=sokvia_e2e TCP_PORT=8767 CALL_RING_TIMEOUT_SECONDS=10 CORS_ORIGINS='[\"http://127.0.0.1:5274\"]' .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010",
+            command: "ENVIRONMENT=test MONGODB_DATABASE=sokvia_e2e MONGODB_TIMEOUT_MS=30000 TCP_PORT=8767 CALL_RING_TIMEOUT_SECONDS=10 CORS_ORIGINS='[\"http://127.0.0.1:5274\"]' .venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010",
             cwd: '../backend',
             url: 'http://127.0.0.1:8010/health',
             reuseExistingServer: false,

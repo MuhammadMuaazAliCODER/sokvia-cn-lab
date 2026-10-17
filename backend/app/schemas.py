@@ -143,7 +143,9 @@ class MessageOut(ApiModel):
     edited_at: datetime | None = None
     reply_to_id: str | None = None
     status: str = "sent"
-    attachments: list[AttachmentOut] = []
+    attachments: list[AttachmentOut] = Field(default_factory=list)
+    sender_name: str | None = None
+    sender_avatar_url: str | None = None
 
 
 class SendMessageIn(ApiModel):
@@ -154,6 +156,62 @@ class SendMessageIn(ApiModel):
 
 class CreateConversationIn(ApiModel):
     member_id: str
+
+
+class GroupPermissions(ApiModel):
+    add_members: str = Field(default="admins", pattern=r"^(admins|everyone)$")
+    edit_info: str = Field(default="admins", pattern=r"^(admins|everyone)$")
+    send_messages: str = Field(default="everyone", pattern=r"^(admins|everyone)$")
+
+
+class CreateGroupIn(ApiModel):
+    name: str = Field(min_length=2, max_length=80)
+    description: str = Field(default="", max_length=500)
+    member_ids: list[str] = Field(min_length=2)
+    client_id: str = Field(min_length=8, max_length=64)
+
+
+class UpdateGroupIn(ApiModel):
+    name: str | None = Field(default=None, min_length=2, max_length=80)
+    description: str | None = Field(default=None, max_length=500)
+    avatar_attachment_id: str | None = None
+    remove_avatar: bool = False
+
+
+class AddGroupMembersIn(ApiModel):
+    member_ids: list[str] = Field(min_length=1)
+
+
+class ChangeGroupRoleIn(ApiModel):
+    role: str = Field(pattern=r"^(admin|member)$")
+
+
+class TransferGroupOwnerIn(ApiModel):
+    user_id: str
+
+
+class GroupMemberOut(ApiModel):
+    user_id: str
+    username: str
+    display_name: str
+    avatar_url: str | None = None
+    role: str
+    online: bool = False
+    joined_at: datetime
+
+
+class GroupOut(ApiModel):
+    id: str
+    name: str
+    description: str = ""
+    avatar_url: str | None = None
+    owner_id: str
+    created_at: datetime
+    updated_at: datetime
+    member_count: int
+    current_user_role: str
+    permissions: GroupPermissions
+    members: list[GroupMemberOut] = Field(default_factory=list)
 
 
 class CursorPage(ApiModel):

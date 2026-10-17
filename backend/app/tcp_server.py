@@ -350,6 +350,8 @@ class SokviaTcpServer:
             self._typing(connection, event_type, event.get("payload") or {}, correlation)
         elif event_type == "conversation.notify":
             self._notify_conversation(connection, event.get("payload") or {}, correlation)
+        elif event_type == "group.notify":
+            self._notify_group(connection, event.get("payload") or {}, correlation)
         elif event_type == "file.start":
             self._file_start(connection, event.get("payload") or {}, correlation)
         elif event_type == "file.complete":
@@ -380,6 +382,11 @@ class SokviaTcpServer:
         if not self._is_member(conversation_id, connection.user_id):
             connection.send(
                 envelope("message.failed", {"clientId": client_id, "code": "CONVERSATION_NOT_FOUND"}, correlation)
+            )
+            return
+        if not self._can_send(conversation_id, connection.user_id):
+            connection.send(
+                envelope("message.failed", {"clientId": client_id, "code": "GROUP_SEND_RESTRICTED"}, correlation)
             )
             return
 
@@ -438,6 +445,9 @@ class SokviaTcpServer:
             return
         if not self._is_member(conversation_id, connection.user_id):
             self._file_error(connection, transfer_id, "CONVERSATION_NOT_FOUND", correlation)
+            return
+        if not self._can_send(conversation_id, connection.user_id):
+            self._file_error(connection, transfer_id, "GROUP_SEND_RESTRICTED", correlation)
             return
         existing = self.database.messages.find_one(
             {"sender_id": connection.user_id, "client_id": client_id}
@@ -510,6 +520,14 @@ class SokviaTcpServer:
             if not transfer or transfer.session_id != connection.session_id:
                 self._file_error(connection, transfer_id, "TRANSFER_NOT_FOUND", correlation)
                 return
+            if not self._is_member(transfer.conversation_id, connection.user_id):
+                self._abort_transfer_locked(transfer)
+                self._file_error(connection, transfer_id, "CONVERSATION_NOT_FOUND", correlation)
+                return
+            if not self._can_send(transfer.conversation_id, connection.user_id):
+                self._abort_transfer_locked(transfer)
+                self._file_error(connection, transfer_id, "GROUP_SEND_RESTRICTED", correlation)
+                return
             if transfer.received_bytes != transfer.expected_bytes or transfer.digest.hexdigest() != transfer.expected_sha256:
                 self._abort_transfer_locked(transfer)
                 self._file_error(connection, transfer_id, "INTEGRITY_CHECK_FAILED", correlation)
@@ -535,6 +553,10 @@ class SokviaTcpServer:
                 Path(transfer.temp_path), transfer.filename, transfer.content_type,
                 transfer.user_id, transfer.category,
             )
+            if not self._is_member(transfer.conversation_id, transfer.user_id):
+                raise PermissionError("Membership ended during upload")
+            if not self._can_send(transfer.conversation_id, transfer.user_id):
+                raise PermissionError("Group sending permission changed during upload")
             now = datetime.now(UTC)
             attachment = {
                 "_id": attachment_id, "message_id": message_id,
@@ -577,7 +599,7 @@ class SokviaTcpServer:
                 envelope("message.created", output, correlation),
             )
             self.messages_processed += 1
-        except (CloudinaryError, MediaConfigurationError, MediaValidationError, PyMongoError, OSError, KeyError):
+        except (CloudinaryError, MediaConfigurationError, MediaValidationError, PyMongoError, OSError, KeyError, PermissionError):
             if uploaded:
                 try:
                     media_service.delete_sync(uploaded["public_id"], uploaded["resource_type"])
@@ -656,7 +678,7 @@ class SokviaTcpServer:
         if (
             not message
             or message["sender_id"] == connection.user_id
-            or not self._is_member(message["conversation_id"], connection.user_id)
+            or not self._can_access_message(message, connection.user_id)
         ):
             connection.send(envelope("error", {"code": "RECEIPT_NOT_ALLOWED"}, correlation))
             return
@@ -702,6 +724,9 @@ class SokviaTcpServer:
         if not self._is_member(conversation_id, connection.user_id):
             connection.send(envelope("error", {"code": "CONVERSATION_NOT_FOUND"}, correlation))
             return
+        if not self._can_send(conversation_id, connection.user_id):
+            connection.send(envelope("error", {"code": "GROUP_SEND_RESTRICTED"}, correlation))
+            return
         recipients = self._member_ids(conversation_id) - {connection.user_id}
         emitted = "typing.started" if event_type == "typing.start" else "typing.stopped"
         self._route_to_users(
@@ -726,10 +751,42 @@ class SokviaTcpServer:
         self._route_to_users(
             self._member_ids(conversation_id),
             envelope("conversation.created", {"conversationId": conversation_id}, correlation),
+            exclude_session_ids={connection.session_id},
         )
         connection.send(
             envelope("conversation.notified", {"conversationId": conversation_id}, correlation)
         )
+
+    def _notify_group(
+        self,
+        connection: ClientConnection,
+        payload: dict[str, Any],
+        correlation: str | None,
+    ) -> None:
+        notification_id = str(payload.get("notificationId", ""))
+        notification = self.database.group_notifications.find_one_and_delete({
+            "_id": notification_id,
+            "actor_id": connection.user_id,
+            "expires_at": {"$gt": datetime.now(UTC)},
+        })
+        if not notification:
+            connection.send(envelope("error", {"code": "GROUP_NOTIFICATION_NOT_ALLOWED"}, correlation))
+            return
+        event_type = notification.get("event_type")
+        allowed = {
+            "group.created", "group.updated", "group.member_added",
+            "group.member_removed", "group.member_left", "group.member_role_changed",
+            "group.owner_transferred", "group.deleted",
+        }
+        if event_type not in allowed:
+            connection.send(envelope("error", {"code": "GROUP_NOTIFICATION_INVALID"}, correlation))
+            return
+        self._route_to_users(
+            set(notification.get("recipient_ids", [])),
+            envelope(event_type, notification.get("payload", {}), correlation),
+            exclude_session_ids={connection.session_id},
+        )
+        connection.send(envelope("group.notified", {"notificationId": notification_id}, correlation))
 
     def _process_call(
         self,
@@ -1104,12 +1161,17 @@ class SokviaTcpServer:
             ),
         )
 
-    def _route_to_users(self, user_ids: set[str], event: dict[str, Any]) -> int:
+    def _route_to_users(
+        self, user_ids: set[str], event: dict[str, Any],
+        exclude_session_ids: set[str] | None = None,
+    ) -> int:
+        excluded = exclude_session_ids or set()
         with self.registry_lock:
             targets = [
                 connection
                 for user_id in user_ids
                 for connection in self.connections.get(user_id, set())
+                if connection.session_id not in excluded
             ]
         return self._send_to_connections(targets, event)
 
@@ -1130,14 +1192,45 @@ class SokviaTcpServer:
 
     def _is_member(self, conversation_id: str, user_id: str) -> bool:
         return self.database.conversation_members.find_one(
-            {"conversation_id": conversation_id, "user_id": user_id}
+            {"conversation_id": conversation_id, "user_id": user_id, "active": {"$ne": False}}
         ) is not None
+
+    def _can_send(self, conversation_id: str, user_id: str) -> bool:
+        conversation = self.database.conversations.find_one(
+            {"_id": conversation_id, "deleted_at": None}
+        )
+        if not conversation:
+            return False
+        if conversation.get("kind") != "group":
+            return True
+        membership = self.database.conversation_members.find_one(
+            {"conversation_id": conversation_id, "user_id": user_id, "active": {"$ne": False}}
+        )
+        if not membership:
+            return False
+        permission = conversation.get("permissions", {}).get("send_messages", "everyone")
+        return permission == "everyone" or membership.get("role") in {"owner", "admin"}
+
+    def _can_access_message(self, message: dict[str, Any], user_id: str) -> bool:
+        conversation = self.database.conversations.find_one(
+            {"_id": message["conversation_id"], "deleted_at": None}
+        )
+        membership = self.database.conversation_members.find_one({
+            "conversation_id": message["conversation_id"], "user_id": user_id,
+            "active": {"$ne": False},
+        })
+        if not conversation or not membership:
+            return False
+        return (
+            conversation.get("kind") != "group"
+            or message["created_at"] >= membership["joined_at"]
+        )
 
     def _member_ids(self, conversation_id: str) -> set[str]:
         return {
             item["user_id"]
             for item in self.database.conversation_members.find(
-                {"conversation_id": conversation_id}, {"user_id": 1}
+                {"conversation_id": conversation_id, "active": {"$ne": False}}, {"user_id": 1}
             )
         }
 
@@ -1155,6 +1248,8 @@ class SokviaTcpServer:
         attachments = list(self.database.attachments.find(
             {"message_id": message["_id"], "status": "ready"}
         ))
+        conversation = self.database.conversations.find_one({"_id": message["conversation_id"]}) or {}
+        sender = self.database.users.find_one({"_id": message["sender_id"]}, {"display_name": 1, "avatar_url": 1}) if conversation.get("kind") == "group" else None
         return {
             "id": message["_id"],
             "conversationId": message["conversation_id"],
@@ -1166,6 +1261,8 @@ class SokviaTcpServer:
             "replyToId": message.get("reply_to_id"),
             "status": status,
             "attachments": [self._public_attachment(item) for item in attachments],
+            "senderName": sender.get("display_name") if sender else None,
+            "senderAvatarUrl": sender.get("avatar_url") if sender else None,
         }
 
     @property

@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { AdminOverview, Attachment, CallConfig, CallRecord, Conversation, CursorPage, DiscoverableUser, LoginInput, Message, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
+import type { AdminOverview, Attachment, CallConfig, CallRecord, Conversation, CursorPage, DiscoverableUser, Group, GroupPermissions, LoginInput, Message, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
 
 export const authService = {
   login: (input: LoginInput) => api.post<SessionResponse>('/auth/login', input).then((r) => r.data),
@@ -28,6 +28,24 @@ export const mediaService = {
     body.append('file', file);
     return api.post<{ id: string; url: string }>('/media', body, { params: { category: 'profile' } }).then((r) => r.data);
   },
+  uploadGroupAvatar: (file: File) => {
+    const body = new FormData();
+    body.append('file', file);
+    return api.post<{ id: string; url: string }>('/media', body, { params: { category: 'group' } }).then((r) => r.data);
+  },
+};
+
+export const groupService = {
+  create: (input: { name: string; description: string; memberIds: string[]; clientId: string }) => api.post<Group>('/groups', input).then((r) => r.data),
+  detail: (id: string) => api.get<Group>(`/groups/${id}`).then((r) => r.data),
+  update: (id: string, input: { name?: string; description?: string; avatarAttachmentId?: string; removeAvatar?: boolean }) => api.patch<Group>(`/groups/${id}`, input).then((r) => r.data),
+  permissions: (id: string, input: GroupPermissions) => api.patch<Group>(`/groups/${id}/permissions`, input).then((r) => r.data),
+  addMembers: (id: string, memberIds: string[]) => api.post<Group>(`/groups/${id}/members`, { memberIds }).then((r) => r.data),
+  removeMember: (id: string, userId: string) => api.delete<Group>(`/groups/${id}/members/${userId}`).then((r) => r.data),
+  changeRole: (id: string, userId: string, role: 'admin'|'member') => api.patch<Group>(`/groups/${id}/members/${userId}/role`, { role }).then((r) => r.data),
+  transferOwner: (id: string, userId: string) => api.post<Group>(`/groups/${id}/transfer-owner`, { userId }).then((r) => r.data),
+  leave: (id: string) => api.post(`/groups/${id}/leave`),
+  delete: (id: string) => api.delete(`/groups/${id}`),
 };
 
 export const userService = {

@@ -127,6 +127,33 @@ class ConversationReadOut(ApiModel):
     read_at: datetime
 
 
+class NotificationOut(ApiModel):
+    id: str
+    notification_type: str
+    actor_id: str | None = None
+    actor_name: str | None = None
+    actor_avatar_url: str | None = None
+    reference_type: str
+    reference_id: str
+    title: str
+    preview: str | None = None
+    created_at: datetime
+    read_at: datetime | None = None
+
+
+class NotificationPreferences(ApiModel):
+    in_app_toasts: bool = True
+    private_messages: bool = True
+    group_messages: bool = True
+    call_alerts: bool = True
+    group_activity: bool = True
+    sounds: bool = False
+    show_previews: bool = True
+    quiet_hours_enabled: bool = False
+    quiet_hours_start: str = Field(default="22:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    quiet_hours_end: str = Field(default="07:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+
+
 class AttachmentOut(ApiModel):
     id: str
     original_name: str

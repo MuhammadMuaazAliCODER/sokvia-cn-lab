@@ -14,7 +14,17 @@ from app.core.config import settings
 from app.core.security import create_access_token
 from app.db import mongo
 from app.realtime import hub
-from app.routers import admin, auth, calls, conversations, groups, media, reports, users
+from app.routers import (
+    admin,
+    auth,
+    calls,
+    conversations,
+    groups,
+    media,
+    notifications,
+    reports,
+    users,
+)
 from app.tcp_server import FILE_CHUNK_MAGIC, MAX_FRAME, tcp_server
 
 logger = logging.getLogger("sokvia.dependencies")
@@ -53,6 +63,7 @@ app.include_router(groups.router, prefix=settings.api_prefix)
 app.include_router(media.router, prefix=settings.api_prefix)
 app.include_router(calls.router, prefix=settings.api_prefix)
 app.include_router(reports.router, prefix=settings.api_prefix)
+app.include_router(notifications.router, prefix=settings.api_prefix)
 app.include_router(admin.router, prefix=settings.api_prefix)
 
 

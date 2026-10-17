@@ -1,12 +1,12 @@
-import { Bell, ContactRound, LogOut, MessageCircle, Phone, Settings, UserRound, UsersRound } from 'lucide-react';
+import { ContactRound, LogOut, MessageCircle, Phone, Settings, UserRound, UsersRound } from 'lucide-react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { Brand } from '../../components/common/brand';
-import { Button } from '../../components/ui/button';
 import { cn, initials } from '../../lib/utils';
 import { authService } from '../../services/endpoints';
 import { websocketManager } from '../../services/websocket-manager';
 import { useAuthStore } from '../../stores/auth-store';
 import { useChatStore } from '../../stores/chat-store';
+import { NotificationCenter } from '../notifications/notification-center';
 
 const nav = [
   { to: '/app', label: 'Chats', icon: MessageCircle, end: true },
@@ -76,12 +76,13 @@ export function ChatLayout() {
           </div>
         </aside>
         <div className="relative h-full min-h-0 min-w-0 overflow-hidden">
+          <NotificationCenter />
           <header className="flex h-16 shrink-0 items-center justify-between border-b border-[var(--border)] bg-[var(--panel)] px-4 md:hidden">
             <Brand />
             <div className="flex items-center gap-2">
               <span className={cn('size-2 rounded-full', connection === 'connected' ? 'bg-[var(--brand)]' : 'bg-amber-400')} aria-label={`Connection ${connection}`} />
               <NavLink to="/app/settings" aria-label="Settings" className={({ isActive }) => cn('grid size-10 place-items-center rounded-xl muted', isActive && 'bg-[var(--panel-2)] text-[var(--brand)]')}><Settings className="size-5" /></NavLink>
-              <Button variant="ghost" className="size-10 p-0" aria-label="Notifications"><Bell className="size-5" /></Button>
+              <span className="size-10" aria-hidden="true" />
             </div>
           </header>
           <Outlet />

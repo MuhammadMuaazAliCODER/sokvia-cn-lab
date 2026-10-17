@@ -114,6 +114,33 @@ export interface WsEnvelope<T = unknown> {
   payload: T;
 }
 
+export interface AppNotification {
+  id: string;
+  notificationType: string;
+  actorId?: string;
+  actorName?: string;
+  actorAvatarUrl?: string;
+  referenceType: 'conversation'|'group'|'call'|'report'|'account';
+  referenceId: string;
+  title: string;
+  preview?: string;
+  createdAt: string;
+  readAt?: string;
+}
+
+export interface NotificationPreferences {
+  inAppToasts: boolean;
+  privateMessages: boolean;
+  groupMessages: boolean;
+  callAlerts: boolean;
+  groupActivity: boolean;
+  sounds: boolean;
+  showPreviews: boolean;
+  quietHoursEnabled: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+}
+
 export type CallKind = 'audio' | 'video';
 export type CallStatus = 'idle' | 'outgoing' | 'ringing' | 'connecting' | 'connected' | 'ended';
 export interface IceServerConfig {

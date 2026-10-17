@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, status
 
 from app.dependencies import CurrentUser, Db
 from app.schemas import CreateReportIn
+from app.tcp_server import tcp_server
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -30,4 +31,27 @@ async def create_report(body: CreateReportIn, user: CurrentUser, db: Db) -> dict
         raise HTTPException(status_code=409, detail="You already have an open report for this item")
     document = {"_id": str(uuid4()), "reporter_id": user["_id"], **body.model_dump(), "status": "pending", "created_at": datetime.now(UTC)}
     await db.reports.insert_one(document)
+    staff = await db.users.find(
+        {"role": {"$in": ["moderator", "admin"]}, "status": "active"}, {"_id": 1}
+    ).to_list(None)
+    for recipient in staff:
+        notification_id = str(uuid4())
+        notification = {
+            "_id": notification_id, "recipient_id": recipient["_id"],
+            "actor_id": user["_id"], "actor_name": user.get("display_name"),
+            "actor_avatar_url": user.get("avatar_url"), "notification_type": "admin_report",
+            "reference_type": "report", "reference_id": document["_id"],
+            "title": "New moderation report", "preview": f"{body.category.title()} report awaiting review",
+            "created_at": document["created_at"], "read_at": None, "dismissed_at": None,
+            "dedup_key": f"report:{document['_id']}:{recipient['_id']}",
+        }
+        await db.notifications.insert_one(notification)
+        tcp_server.publish_notification(recipient["_id"], "notification.created", {
+            "id": notification_id, "notificationType": "admin_report",
+            "actorId": user["_id"], "actorName": user.get("display_name"),
+            "actorAvatarUrl": user.get("avatar_url"), "referenceType": "report",
+            "referenceId": document["_id"], "title": notification["title"],
+            "preview": notification["preview"], "createdAt": document["created_at"].isoformat(),
+            "readAt": None,
+        })
     return {"id": document["_id"], "status": "pending"}

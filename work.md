@@ -4,9 +4,28 @@ Last updated: 2026-10-17
 
 ## Current milestone
 
-Phase 14 — Sokvia Control and reusable avatar cropping: **implemented and verified in
-automated tests**. Real Chromium acceptance is recorded below; production still
-requires redeployment and a physical-device smoke test.
+Phase 16 — persistent real-time in-app notifications: **implemented locally with
+focused automated and two-browser Chromium verification**. Production deployment
+and broader group/call/preference acceptance remain before official closure.
+
+## Phase 16 — notifications and final user experience
+
+- [x] Persistent recipient-scoped MongoDB notifications with unique deduplication,
+  unread/read/dismissed state, cursor pagination, unread counts, and preferences.
+- [x] Native TCP/WebSocket delivery for private/group messages, group membership and
+  role activity, incoming/missed call lifecycle, reports, and moderation updates.
+- [x] Responsive notification bell/drawer with All/Unread filters, navigation,
+  mark-one/all read, dismiss/clear, loading/error/empty states, Escape/outside close,
+  mobile-safe positioning, toasts, optional sound, quiet hours, and preview privacy.
+- [x] Incoming-call overlay remains authoritative; incoming-call notification toasts
+  are suppressed and stale call notifications cannot accept a call.
+- [x] Notification state is reconciled from REST after reconnect and survives refresh,
+  logout, login, and offline periods. Notification reads do not mark messages read.
+- [x] Focused verification: Ruff/compile passed, TypeScript/build passed, Vitest 4/4,
+  backend messaging/group/call tests 9/9, and real two-browser Chromium notification
+  acceptance 1/1.
+- [ ] Redeploy and run production smoke tests plus broader group-role, missed-call,
+  preferences, and staff notification browser acceptance before closing Phase 16.
 
 ## Phase 14 — administration and image cropping
 

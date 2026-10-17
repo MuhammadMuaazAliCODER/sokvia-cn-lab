@@ -101,10 +101,51 @@ async def notify_group(
     ).to_list(settings.max_group_members)
     recipients = {item["user_id"] for item in memberships} | (extra_recipients or set())
     notification_id = str(uuid4())
+    group = await db.conversations.find_one({"_id": group_id}, {"title": 1}) or {}
+    title = group.get("title", "Group")
+    target_ids = recipients - {actor["_id"]}
+    notification_type = "group_activity"
+    notification_title = f"{title} was updated"
+    if event_type == "group.created":
+        notification_type, notification_title = "group_added", f"You were added to {title}"
+    elif event_type == "group.member_added":
+        target_ids = set(payload.get("userIds", []))
+        notification_type, notification_title = "group_added", f"You were added to {title}"
+    elif event_type == "group.member_removed":
+        target_ids = {str(payload.get("userId", ""))}
+        notification_type, notification_title = "group_removed", f"You were removed from {title}"
+    elif event_type == "group.member_role_changed":
+        target_ids = {str(payload.get("userId", ""))}
+        role = str(payload.get("role", "member"))
+        notification_type = "group_role"
+        notification_title = f"Your role in {title} changed to {role}"
+    elif event_type == "group.owner_transferred":
+        target_ids = {str(payload.get("ownerId", ""))}
+        notification_type, notification_title = "group_role", f"You now own {title}"
+    elif event_type == "group.deleted":
+        notification_type, notification_title = "group_removed", f"{title} was deleted"
+    persistent_ids: list[str] = []
+    now = utcnow()
+    for recipient_id in target_ids - {""}:
+        preferences = await db.notification_preferences.find_one({"user_id": recipient_id}) or {}
+        if preferences.get("group_activity", True) is False:
+            continue
+        document_id = str(uuid4())
+        await db.notifications.insert_one({
+            "_id": document_id, "recipient_id": recipient_id,
+            "actor_id": actor["_id"], "actor_name": actor.get("display_name"),
+            "actor_avatar_url": actor.get("avatar_url"), "notification_type": notification_type,
+            "reference_type": "group", "reference_id": group_id,
+            "title": notification_title, "preview": None, "created_at": now,
+            "read_at": None, "dismissed_at": None,
+            "dedup_key": f"group:{notification_id}:{recipient_id}",
+        })
+        persistent_ids.append(document_id)
     await db.group_notifications.insert_one({
         "_id": notification_id, "actor_id": actor["_id"], "group_id": group_id,
         "event_type": event_type, "payload": {"groupId": group_id, **payload},
         "recipient_ids": list(recipients), "created_at": utcnow(),
+        "persistent_notification_ids": persistent_ids,
         "expires_at": utcnow() + timedelta(minutes=1),
     })
     event = {

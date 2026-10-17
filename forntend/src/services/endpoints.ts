@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { AdminGroup, AdminGroupDetail, AdminMember, AdminOverview, AdminReport, AdminSettings, Attachment, AuditLog, CallConfig, CallRecord, Conversation, CursorPage, DiscoverableUser, Group, GroupPermissions, LoginInput, Message, MonitoringSnapshot, Page, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
+import type { AdminGroup, AdminGroupDetail, AdminMember, AdminOverview, AdminReport, AdminSettings, AppNotification, Attachment, AuditLog, CallConfig, CallRecord, Conversation, CursorPage, DiscoverableUser, Group, GroupPermissions, LoginInput, Message, MonitoringSnapshot, NotificationPreferences, Page, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
 
 export const authService = {
   login: (input: LoginInput) => api.post<SessionResponse>('/auth/login', input).then((r) => r.data),
@@ -59,6 +59,16 @@ export const callService = {
   history: () => api.get<CursorPage<CallRecord>>('/calls').then((response) => response.data),
 };
 export const reportService = { create: (input:{targetType:'user'|'group'|'message';targetId:string;category:'spam'|'harassment'|'other';detail:string}) => api.post<{id:string;status:string}>('/reports',input).then(r=>r.data) };
+export const notificationService = {
+  list: (unread=false,cursor?:string) => api.get<CursorPage<AppNotification>>('/notifications',{params:{unread,cursor}}).then(r=>r.data),
+  unreadCount: () => api.get<{count:number}>('/notifications/unread-count').then(r=>r.data),
+  markRead: (id:string) => api.patch<AppNotification>(`/notifications/${id}/read`).then(r=>r.data),
+  markAllRead: () => api.post<{updated:number}>('/notifications/read-all').then(r=>r.data),
+  dismiss: (id:string) => api.delete(`/notifications/${id}`),
+  clearRead: () => api.delete<{dismissed:number}>('/notifications').then(r=>r.data),
+  preferences: () => api.get<NotificationPreferences>('/notifications/preferences').then(r=>r.data),
+  updatePreferences: (input:NotificationPreferences) => api.put<NotificationPreferences>('/notifications/preferences',input).then(r=>r.data),
+};
 export const adminService = {
   overview: (range:'24h'|'7d'|'30d'='24h') => api.get<AdminOverview>('/admin/overview',{params:{range}}).then(r=>r.data),
   users: (params:Record<string,unknown>) => api.get<Page<AdminMember>>('/admin/users',{params}).then(r=>r.data),

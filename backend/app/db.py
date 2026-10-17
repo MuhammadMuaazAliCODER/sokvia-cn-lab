@@ -14,7 +14,7 @@ COLLECTIONS = (
     "users", "sessions", "conversations", "conversation_members", "messages",
     "message_receipts", "attachments", "calls", "email_otps", "reports",
     "admin_audit_logs", "system_events", "system_settings", "ws_tickets",
-    "group_notifications",
+    "group_notifications", "notifications", "notification_preferences",
 )
 
 
@@ -110,6 +110,12 @@ class MongoManager:
         await db.group_notifications.create_index(
             [("expires_at", ASCENDING)], expireAfterSeconds=0, name="ttl_group_notifications"
         )
+        await db.notifications.create_indexes([
+            IndexModel([("recipient_id", ASCENDING), ("created_at", DESCENDING)], name="notifications_inbox"),
+            IndexModel([("recipient_id", ASCENDING), ("read_at", ASCENDING), ("dismissed_at", ASCENDING)], name="notifications_unread"),
+            IndexModel([("dedup_key", ASCENDING)], unique=True, name="uq_notification_dedup"),
+        ])
+        await db.notification_preferences.create_index([("user_id", ASCENDING)], unique=True, name="uq_notification_preferences")
         await db.reports.create_indexes([
             IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="reports_queue"),
             IndexModel([("reporter_id", ASCENDING), ("created_at", DESCENDING)], name="reports_reporter"),

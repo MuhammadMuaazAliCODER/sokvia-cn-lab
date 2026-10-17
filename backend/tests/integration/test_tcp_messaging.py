@@ -119,6 +119,14 @@ def test_four_clients_private_routing_receipts_and_persistence():
         assert received_by_b["payload"]["body"] == "hello from A"
         assert database.messages.count_documents({"client_id": first_client_id}) == 1
         message_id = received_by_b["payload"]["id"]
+        notification = database.notifications.find_one({
+            "recipient_id": user_ids[1], "reference_id": conversation_id,
+            "notification_type": "private_message",
+        })
+        assert notification and notification["dedup_key"] == f"message:{message_id}:{user_ids[1]}"
+        assert database.notifications.count_documents({
+            "recipient_id": user_ids[0], "reference_id": conversation_id,
+        }) == 0
 
         send_frame(
             clients[0],
@@ -135,6 +143,7 @@ def test_four_clients_private_routing_receipts_and_persistence():
         deduplicated = receive_until(clients[0], "message.accepted")
         assert deduplicated["payload"]["id"] == message_id
         assert database.messages.count_documents({"client_id": first_client_id}) == 1
+        assert database.notifications.count_documents({"dedup_key": f"message:{message_id}:{user_ids[1]}"}) == 1
 
         send_frame(
             clients[1],
@@ -216,6 +225,7 @@ def test_four_clients_private_routing_receipts_and_persistence():
             client.close()
         server.stop()
         database.message_receipts.delete_many({"conversation_id": conversation_id})
+        database.notifications.delete_many({"recipient_id": {"$in": user_ids}})
         database.messages.delete_many({"conversation_id": conversation_id})
         database.conversation_members.delete_many({"conversation_id": conversation_id})
         database.conversations.delete_one({"_id": conversation_id})

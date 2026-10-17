@@ -134,3 +134,18 @@ server-side audit records without accepting an actor ID from the browser.
 
 FastAPI errors use `{ "detail": string | validation[] }` and appropriate HTTP status codes. A missing membership returns 404 to avoid disclosing private conversation existence.
 Temporary MongoDB failures return `503` with `Retry-After: 3`.
+# Phase 16 notification endpoints
+
+- `GET /api/v1/notifications?unread=false&cursor=...&limit=30`
+- `GET /api/v1/notifications/unread-count`
+- `PATCH /api/v1/notifications/{notificationId}/read`
+- `POST /api/v1/notifications/read-all`
+- `DELETE /api/v1/notifications/{notificationId}`
+- `DELETE /api/v1/notifications` (dismisses eligible read notifications)
+- `GET /api/v1/notifications/preferences`
+- `PUT /api/v1/notifications/preferences`
+
+Every operation is recipient-scoped from the authenticated session. Notification
+read state is independent from message read receipts. Real-time delivery uses
+`notification.created`, `notification.updated`, `notification.dismissed`, and
+`notification.reconciled`; REST remains authoritative after reconnect.

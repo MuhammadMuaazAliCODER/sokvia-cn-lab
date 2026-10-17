@@ -92,6 +92,11 @@ def test_authorized_call_lifecycle_busy_replay_and_session_selection():
         assert receive_until(caller, "call.ringing")["payload"]["callId"] == call_id
         assert receive_until(callee, "call.incoming")["payload"]["callerName"] == "Caller 0"
         receive_until(callee_second, "call.incoming")
+        incoming_notice = database.notifications.find_one({
+            "recipient_id": users[1], "reference_id": call_id,
+            "notification_type": "incoming_call",
+        })
+        assert incoming_notice and incoming_notice["read_at"] is None
 
         send_frame(outsider, {
             "type": "call.answer",
@@ -105,6 +110,8 @@ def test_authorized_call_lifecycle_busy_replay_and_session_selection():
         })
         assert receive_until(caller, "call.answer")["payload"]["senderId"] == users[1]
         assert receive_until(callee_second, "call.taken")["payload"]["callId"] == call_id
+        resolved_notice = database.notifications.find_one({"_id": incoming_notice["_id"]})
+        assert resolved_notice and resolved_notice["read_at"] and resolved_notice["dismissed_at"]
         send_frame(callee_second, {
             "type": "call.answer",
             "payload": {"callId": call_id, "sdp": {"type": "answer", "sdp": "v=0\r\n"}},
@@ -159,6 +166,7 @@ def test_authorized_call_lifecycle_busy_replay_and_session_selection():
             client.close()
         server.stop()
         database.calls.delete_many({"participants": {"$in": users}})
+        database.notifications.delete_many({"recipient_id": {"$in": users}})
         database.conversation_members.delete_many({"conversation_id": conversation_id})
         database.conversations.delete_one({"_id": conversation_id})
         database.users.delete_many({"_id": {"$in": users}})

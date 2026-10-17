@@ -80,6 +80,8 @@ def cleanup(database) -> None:
     database.email_otps.delete_many({"user_id": {"$in": ALL_USER_IDS}})
     database.admin_audit_logs.delete_many({"actor_id": {"$in": ALL_USER_IDS}})
     database.reports.delete_many({"reporter_id": {"$in": ALL_USER_IDS}})
+    database.notifications.delete_many({"recipient_id": {"$in": ALL_USER_IDS}})
+    database.notification_preferences.delete_many({"user_id": {"$in": ALL_USER_IDS}})
     database.users.delete_many({"_id": {"$in": ALL_USER_IDS}})
 
 

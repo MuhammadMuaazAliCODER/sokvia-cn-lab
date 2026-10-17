@@ -424,6 +424,7 @@ class SokviaTcpServer:
         message = self.database.messages.find_one(
             {"sender_id": connection.user_id, "client_id": client_id}
         )
+        created = message is None
         if not message:
             message = {
                 "_id": str(uuid4()),
@@ -448,6 +449,8 @@ class SokviaTcpServer:
         output = self._public_message(message, "sent")
         connection.send(envelope("message.accepted", output, correlation))
         recipients = self._member_ids(conversation_id)
+        if created:
+            self._persist_message_notifications(message)
         self._route_to_users(recipients, envelope("message.created", output, correlation))
         self.messages_processed += 1
 
@@ -625,6 +628,7 @@ class SokviaTcpServer:
             transfer.connection.send(envelope(
                 "file.complete", {"transferId": transfer.transfer_id, "message": output}, correlation,
             ))
+            self._persist_message_notifications(message)
             self._route_to_users(
                 self._member_ids(transfer.conversation_id),
                 envelope("message.created", output, correlation),
@@ -890,6 +894,13 @@ class SokviaTcpServer:
             envelope(event_type, notification.get("payload", {}), correlation),
             exclude_session_ids={connection.session_id},
         )
+        for persistent_id in notification.get("persistent_notification_ids", []):
+            document = self.database.notifications.find_one({"_id": persistent_id})
+            if document:
+                self.publish_notification(
+                    document["recipient_id"], "notification.created",
+                    self._public_notification(document),
+                )
         connection.send(envelope("group.notified", {"notificationId": notification_id}, correlation))
 
     def _process_call(
@@ -1011,6 +1022,19 @@ class SokviaTcpServer:
         caller = self.database.users.find_one(
             {"_id": connection.user_id}, {"display_name": 1, "avatar_url": 1}
         ) or {}
+        self._persist_notification(
+            recipient_id=target,
+            notification_type="incoming_call",
+            actor_id=connection.user_id,
+            actor_name=caller.get("display_name", "Sokvia user"),
+            actor_avatar_url=caller.get("avatar_url"),
+            reference_type="call",
+            reference_id=call_id,
+            title=f"Incoming {kind} call",
+            preview=f"{caller.get('display_name', 'A Sokvia member')} is calling",
+            dedup_key=f"call:{call_id}:{target}",
+            preference_key="call_alerts",
+        )
         self._route_to_users(
             {target}, envelope("call.incoming", {
                 **common,
@@ -1045,6 +1069,7 @@ class SokviaTcpServer:
         except PyMongoError:
             self._finish_call(call, "failed", "call.failed", correlation)
             return
+        self._resolve_call_notification(call, "answered")
         response = {
             "callId": call_id, "sdp": sdp, "senderId": connection.user_id,
             "kind": call.kind,
@@ -1191,6 +1216,7 @@ class SokviaTcpServer:
         self._route_to_users(
             {call.caller_id, call.callee_id}, envelope(event_type, payload, correlation)
         )
+        self._resolve_call_notification(call, outcome)
 
     def _remove_call_locked(self, call: CallSession) -> None:
         self.calls.pop(call.call_id, None)
@@ -1368,6 +1394,91 @@ class SokviaTcpServer:
             "senderName": sender.get("display_name") if sender else None,
             "senderAvatarUrl": sender.get("avatar_url") if sender else None,
         }
+
+    @staticmethod
+    def _public_notification(document: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "id": document["_id"], "notificationType": document["notification_type"],
+            "actorId": document.get("actor_id"), "actorName": document.get("actor_name"),
+            "actorAvatarUrl": document.get("actor_avatar_url"),
+            "referenceType": document["reference_type"], "referenceId": document["reference_id"],
+            "title": document["title"], "preview": document.get("preview"),
+            "createdAt": document["created_at"].isoformat(),
+            "readAt": document.get("read_at").isoformat() if document.get("read_at") else None,
+        }
+
+    def _persist_notification(
+        self, *, recipient_id: str, notification_type: str, actor_id: str | None,
+        actor_name: str | None, actor_avatar_url: str | None, reference_type: str,
+        reference_id: str, title: str, preview: str | None, dedup_key: str,
+        preference_key: str | None = None,
+    ) -> dict[str, Any] | None:
+        preferences = self.database.notification_preferences.find_one({"user_id": recipient_id}) or {}
+        if preference_key and preferences.get(preference_key, True) is False:
+            return None
+        now = datetime.now(UTC)
+        document = {
+            "_id": str(uuid4()), "recipient_id": recipient_id,
+            "notification_type": notification_type, "actor_id": actor_id,
+            "actor_name": actor_name, "actor_avatar_url": actor_avatar_url,
+            "reference_type": reference_type, "reference_id": reference_id,
+            "title": title, "preview": preview if preferences.get("show_previews", True) else None,
+            "created_at": now, "read_at": None, "dismissed_at": None,
+            "dedup_key": dedup_key,
+        }
+        try:
+            self.database.notifications.insert_one(document)
+        except DuplicateKeyError:
+            return None
+        self.publish_notification(recipient_id, "notification.created", self._public_notification(document))
+        return document
+
+    def _persist_message_notifications(self, message: dict[str, Any]) -> None:
+        conversation = self.database.conversations.find_one(
+            {"_id": message["conversation_id"], "deleted_at": None}
+        )
+        actor = self.database.users.find_one(
+            {"_id": message["sender_id"]}, {"display_name": 1, "avatar_url": 1}
+        ) or {}
+        if not conversation:
+            return
+        is_group = conversation.get("kind") == "group"
+        for recipient_id in self._member_ids(message["conversation_id"]) - {message["sender_id"]}:
+            self._persist_notification(
+                recipient_id=recipient_id,
+                notification_type="group_message" if is_group else "private_message",
+                actor_id=message["sender_id"], actor_name=actor.get("display_name", "Sokvia member"),
+                actor_avatar_url=actor.get("avatar_url"), reference_type="conversation",
+                reference_id=message["conversation_id"],
+                title=(conversation.get("title", "Group") if is_group else actor.get("display_name", "New message")),
+                preview=str(message.get("body", "New message"))[:120],
+                dedup_key=f"message:{message['_id']}:{recipient_id}",
+                preference_key="group_messages" if is_group else "private_messages",
+            )
+
+    def _resolve_call_notification(self, call: CallSession, outcome: str) -> None:
+        document = self.database.notifications.find_one({
+            "recipient_id": call.callee_id, "reference_type": "call",
+            "reference_id": call.call_id, "dismissed_at": None,
+        })
+        if not document:
+            return
+        now = datetime.now(UTC)
+        if outcome == "missed":
+            updates = {
+                "notification_type": "missed_call", "title": f"Missed {call.kind} call",
+                "read_at": None, "created_at": now,
+            }
+        else:
+            updates = {"read_at": now, "dismissed_at": now}
+        self.database.notifications.update_one({"_id": document["_id"]}, {"$set": updates})
+        document.update(updates)
+        event_type = "notification.updated" if outcome == "missed" else "notification.dismissed"
+        payload = self._public_notification(document) if outcome == "missed" else {"id": document["_id"]}
+        self.publish_notification(call.callee_id, event_type, payload)
+
+    def publish_notification(self, user_id: str, event_type: str, payload: dict[str, Any]) -> int:
+        return self._route_to_users({user_id}, envelope(event_type, payload))
 
     @property
     def active_connections(self) -> int:

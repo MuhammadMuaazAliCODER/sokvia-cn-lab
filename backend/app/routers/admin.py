@@ -1,8 +1,10 @@
 import re
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
+from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query
+from pymongo.errors import DuplicateKeyError
 
 from app.dependencies import AdminUser, Db, StaffUser
 from app.repositories import SessionsRepository
@@ -216,6 +218,28 @@ async def review_report(report_id: str, body: ReviewReportIn, actor: StaffUser, 
     update = {"status": body.status, "admin_note": body.note, "assigned_to": actor["_id"], "updated_at": now()}
     await db.reports.update_one({"_id": report_id}, {"$set": update})
     await audit(db, actor, f"report.{body.status}", "report", report_id, metadata={"target_type": report["target_type"]})
+    notification_id = str(uuid4())
+    created_at = now()
+    notification = {
+        "_id": notification_id, "recipient_id": report["reporter_id"],
+        "actor_id": actor["_id"], "actor_name": actor.get("display_name"),
+        "actor_avatar_url": actor.get("avatar_url"), "notification_type": "moderation_update",
+        "reference_type": "report", "reference_id": report_id,
+        "title": f"Your report was {body.status.replace('_', ' ')}", "preview": None,
+        "created_at": created_at, "read_at": None, "dismissed_at": None,
+        "dedup_key": f"report-status:{report_id}:{body.status}",
+    }
+    try:
+        await db.notifications.insert_one(notification)
+        tcp_server.publish_notification(report["reporter_id"], "notification.created", {
+            "id": notification_id, "notificationType": "moderation_update",
+            "actorId": actor["_id"], "actorName": actor.get("display_name"),
+            "actorAvatarUrl": actor.get("avatar_url"), "referenceType": "report",
+            "referenceId": report_id, "title": notification["title"], "preview": None,
+            "createdAt": created_at.isoformat(), "readAt": None,
+        })
+    except DuplicateKeyError:
+        pass
     return {"id": report_id, "status": body.status, "adminNote": body.note, "assignedTo": actor["_id"]}
 
 

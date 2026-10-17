@@ -41,6 +41,7 @@ Every event has an ID, type, timestamp, optional correlation ID, and payload:
 - `message.read`: emitted only after a recipient opens the conversation and acknowledges reading
 - `message.failed`: includes the client ID and stable error code
 - `typing.started` / `typing.stopped`
+- `presence.snapshot`: `{ onlineUserIds }`, sent after authentication and every reconnect
 - `presence.changed`: `{ userId, online, lastSeen }`
 - `call.ringing`, `call.incoming`, `call.answer`, `call.ice`, `call.connected`
 - `call.declined`, `call.missed`, `call.taken`, `call.ended`, `call.failed`, `call.error`

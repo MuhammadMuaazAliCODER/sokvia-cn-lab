@@ -15,6 +15,7 @@ COLLECTIONS = (
     "message_receipts", "attachments", "calls", "email_otps", "reports",
     "admin_audit_logs", "system_events", "system_settings", "ws_tickets",
     "group_notifications", "notifications", "notification_preferences",
+    "feedback",
 )
 
 
@@ -120,6 +121,11 @@ class MongoManager:
             IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="reports_queue"),
             IndexModel([("reporter_id", ASCENDING), ("created_at", DESCENDING)], name="reports_reporter"),
             IndexModel([("target_type", ASCENDING), ("target_id", ASCENDING)], name="reports_target"),
+        ])
+        await db.feedback.create_indexes([
+            IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="feedback_user"),
+            IndexModel([("status", ASCENDING), ("kind", ASCENDING), ("created_at", DESCENDING)], name="feedback_admin_queue"),
+            IndexModel([("featured", ASCENDING), ("allow_public", ASCENDING), ("created_at", DESCENDING)], name="feedback_public_reviews"),
         ])
         await db.admin_audit_logs.create_indexes([
             IndexModel([("created_at", DESCENDING), ("actor_id", ASCENDING)], name="audit_search"),

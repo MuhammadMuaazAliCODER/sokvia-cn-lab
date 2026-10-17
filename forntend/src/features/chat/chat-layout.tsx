@@ -1,4 +1,4 @@
-import { ContactRound, LogOut, MessageCircle, Phone, Settings, UserRound, UsersRound } from 'lucide-react';
+import { ContactRound, LogOut, MessageCircle, MessageSquareHeart, Phone, Settings, UserRound, UsersRound } from 'lucide-react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { Brand } from '../../components/common/brand';
 import { cn, initials } from '../../lib/utils';
@@ -13,12 +13,14 @@ const nav = [
   { to: '/app/groups', label: 'Groups', icon: UsersRound },
   { to: '/app/calls', label: 'Calls', icon: Phone },
   { to: '/app/contacts', label: 'Contacts', icon: ContactRound },
+  { to: '/app/feedback', label: 'Support', icon: MessageSquareHeart },
 ];
 const mobileNav = [
   { to: '/app', label: 'Chats', icon: MessageCircle, end: true },
   { to: '/app/contacts', label: 'Contacts', icon: ContactRound },
   { to: '/app/calls', label: 'Calls', icon: Phone },
   { to: '/app/groups', label: 'Groups', icon: UsersRound },
+  { to: '/app/feedback', label: 'Support', icon: MessageSquareHeart },
   { to: '/app/profile', label: 'You', icon: UserRound },
 ];
 
@@ -86,9 +88,9 @@ export function ChatLayout() {
             </div>
           </header>
           <Outlet />
-          <nav className="absolute inset-x-0 bottom-0 z-30 flex h-16 items-center justify-around border-t border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_95%,transparent)] backdrop-blur md:hidden" aria-label="Mobile navigation">
+          <nav className="absolute inset-x-0 bottom-0 z-30 grid h-16 grid-cols-6 items-center border-t border-[var(--border)] bg-[color-mix(in_srgb,var(--panel)_95%,transparent)] backdrop-blur md:hidden" aria-label="Mobile navigation">
             {mobileNav.map(({ to, label, icon: Icon, end }) => (
-              <NavLink key={to} to={to} end={end} className={({ isActive }) => cn('grid min-w-16 place-items-center gap-1 text-[10px] muted', isActive && 'text-[var(--brand)]')}>
+              <NavLink key={to} to={to} end={end} className={({ isActive }) => cn('grid min-w-0 place-items-center gap-1 text-[9px] muted', isActive && 'text-[var(--brand)]')}>
                 <Icon className="size-5" /><span>{label}</span>
               </NavLink>
             ))}

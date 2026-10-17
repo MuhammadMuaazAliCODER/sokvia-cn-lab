@@ -4,7 +4,14 @@ import pytest
 from pydantic import ValidationError
 
 from app.routers.admin import public_member, safe_pattern
-from app.schemas import AdminGroupMutationIn, AdminSettingsIn, AdminUserMutationIn, CreateReportIn
+from app.schemas import (
+    AdminGroupMutationIn,
+    AdminSettingsIn,
+    AdminUserMutationIn,
+    CreateFeedbackIn,
+    CreateReportIn,
+    ReviewFeedbackIn,
+)
 from app.tcp_server import SokviaTcpServer
 
 
@@ -28,6 +35,17 @@ def test_report_contract_limits_target_category_and_requires_meaningful_detail()
         CreateReportIn(targetType="conversation", targetId="x", category="spam", detail="Repeated unsolicited posts")
     with pytest.raises(ValidationError):
         CreateReportIn(targetType="user", targetId="x", category="spam", detail="short")
+
+
+def test_feedback_contract_requires_review_rating_and_known_workflow_states():
+    review = CreateFeedbackIn(kind="review", title="Really useful", detail="Calls have been reliable for our team", rating=5, allowPublic=True)
+    assert review.rating == 5 and review.allow_public
+    with pytest.raises(ValidationError):
+        CreateFeedbackIn(kind="review", title="Missing rating", detail="This review needs a star rating")
+    with pytest.raises(ValidationError):
+        CreateFeedbackIn(kind="issue", title="Broken upload", detail="The upload stops before completion", rating=2)
+    with pytest.raises(ValidationError):
+        ReviewFeedbackIn(status="published", adminResponse="Unsupported state")
 
 
 def test_member_projection_excludes_password_hash_and_regex_input_is_escaped():

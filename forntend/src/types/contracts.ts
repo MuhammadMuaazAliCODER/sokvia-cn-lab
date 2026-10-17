@@ -120,7 +120,7 @@ export interface AppNotification {
   actorId?: string;
   actorName?: string;
   actorAvatarUrl?: string;
-  referenceType: 'conversation'|'group'|'call'|'report'|'account';
+  referenceType: 'conversation'|'group'|'call'|'report'|'feedback'|'account';
   referenceId: string;
   title: string;
   preview?: string;
@@ -204,3 +204,7 @@ export interface AdminReport { id:string; reporterId:string; targetType:'user'|'
 export interface AuditLog { id:string; actorId:string; actorUsername?:string; action:string; targetType:string; targetId:string; outcome:string; metadata:Record<string,unknown>; createdAt:string }
 export interface AdminSettings { registrationEnabled:boolean; groupCreationEnabled:boolean; maxGroupMembers:number; maxUploadBytes:number }
 export interface MonitoringSnapshot { scope:string; serverStatus:string; activeConnections:number; onlineUsers:number; activeCalls:number; activeTransfers:number; messagesProcessed:number; connectionAttempts:number; connectionsAccepted:number; connectionFailures:number; disconnections:number; errors:number; heartbeatsReceived:number; reconnections:number; averageConnectionSeconds:number; threadCount:number; startedAt:string; emailDeliveryFailures:number }
+export type FeedbackKind = 'review'|'issue'|'suggestion'|'other';
+export type FeedbackStatus = 'new'|'reviewing'|'planned'|'resolved'|'closed';
+export interface FeedbackItem { id:string;userId:string;userName:string;userAvatarUrl?:string;kind:FeedbackKind;title:string;detail:string;rating?:number;status:FeedbackStatus;adminResponse:string;featured:boolean;allowPublic:boolean;pageUrl?:string;assignedTo?:string;createdAt:string;updatedAt?:string }
+export interface PublicReview { id:string;title:string;detail:string;rating:number;userName:string;userAvatarUrl?:string;createdAt:string }

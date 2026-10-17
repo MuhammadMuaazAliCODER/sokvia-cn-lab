@@ -287,6 +287,12 @@ class SokviaTcpServer:
                     {"userId": user["_id"], "sessionId": connection.session_id},
                 )
             )
+            connection.send(
+                envelope(
+                    "presence.snapshot",
+                    {"onlineUserIds": sorted(self.online_user_ids)},
+                )
+            )
             if became_online:
                 self._broadcast_presence(user["_id"], True, None)
             while not self.stop_event.is_set():

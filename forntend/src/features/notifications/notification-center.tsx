@@ -63,6 +63,7 @@ export function NotificationCenter() {
     if(notification.referenceType==='conversation'||notification.referenceType==='group')navigate(`/app?conversation=${notification.referenceId}`);
     else if(notification.referenceType==='call')navigate('/app/calls');
     else if(notification.referenceType==='report')navigate(notification.notificationType==='admin_report'?'/admin/reports':'/app/settings');
+    else if(notification.referenceType==='feedback')navigate('/app/feedback');
   };
   const unread=count.data?.count||0;
   return <>

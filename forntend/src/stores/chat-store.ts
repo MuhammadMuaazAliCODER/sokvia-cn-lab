@@ -14,6 +14,7 @@ interface ChatState {
   updateMessageStatus: (conversationId: string, clientOrMessageId: string, status: MessageStatus, serverMessage?: Message) => void;
   setTyping: (conversationId: string, userId: string, active: boolean) => void;
   setPresence: (userId: string, online: boolean, lastSeen?: string) => void;
+  setPresenceSnapshot: (onlineUserIds: string[]) => void;
   clearRealtimeTransient: () => void;
   markEventSeen: (id: string) => boolean;
   reset: () => void;
@@ -41,6 +42,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
     return { typing: { ...state.typing, [conversationId]: next } };
   }),
   setPresence: (userId, online, lastSeen) => set((state) => ({ presence: { ...state.presence, [userId]: { online, lastSeen } } })),
+  setPresenceSnapshot: (onlineUserIds) => set((state) => {
+    const online = new Set(onlineUserIds);
+    const presence = Object.fromEntries(
+      Object.entries(state.presence).map(([userId, value]) => [userId, { ...value, online: online.has(userId) }]),
+    );
+    for (const userId of online) presence[userId] = { ...presence[userId], online: true };
+    return { presence };
+  }),
   clearRealtimeTransient: () => set((state) => ({
     typing: {},
     presence: Object.fromEntries(Object.entries(state.presence).map(([userId, value]) => [userId, { ...value, online: false }])),

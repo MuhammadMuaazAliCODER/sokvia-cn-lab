@@ -19,6 +19,7 @@ from app.routers import (
     auth,
     calls,
     conversations,
+    feedback,
     groups,
     media,
     notifications,
@@ -63,8 +64,10 @@ app.include_router(groups.router, prefix=settings.api_prefix)
 app.include_router(media.router, prefix=settings.api_prefix)
 app.include_router(calls.router, prefix=settings.api_prefix)
 app.include_router(reports.router, prefix=settings.api_prefix)
+app.include_router(feedback.router, prefix=settings.api_prefix)
 app.include_router(notifications.router, prefix=settings.api_prefix)
 app.include_router(admin.router, prefix=settings.api_prefix)
+app.include_router(feedback.admin_router, prefix=settings.api_prefix)
 
 
 @app.exception_handler(PyMongoError)

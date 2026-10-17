@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { AdminGroup, AdminGroupDetail, AdminMember, AdminOverview, AdminReport, AdminSettings, AppNotification, Attachment, AuditLog, CallConfig, CallRecord, Conversation, CursorPage, DiscoverableUser, Group, GroupPermissions, LoginInput, Message, MonitoringSnapshot, NotificationPreferences, Page, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
+import type { AdminGroup, AdminGroupDetail, AdminMember, AdminOverview, AdminReport, AdminSettings, AppNotification, Attachment, AuditLog, CallConfig, CallRecord, Conversation, CursorPage, DiscoverableUser, FeedbackItem, FeedbackKind, FeedbackStatus, Group, GroupPermissions, LoginInput, Message, MonitoringSnapshot, NotificationPreferences, Page, PublicReview, RegisterInput, ResetAuthorization, SessionResponse, User, VerificationPending } from '../types/contracts';
 
 export const authService = {
   login: (input: LoginInput) => api.post<SessionResponse>('/auth/login', input).then((r) => r.data),
@@ -59,6 +59,11 @@ export const callService = {
   history: () => api.get<CursorPage<CallRecord>>('/calls').then((response) => response.data),
 };
 export const reportService = { create: (input:{targetType:'user'|'group'|'message';targetId:string;category:'spam'|'harassment'|'other';detail:string}) => api.post<{id:string;status:string}>('/reports',input).then(r=>r.data) };
+export const feedbackService = {
+  create: (input:{kind:FeedbackKind;title:string;detail:string;rating?:number;allowPublic:boolean;pageUrl?:string}) => api.post<FeedbackItem>('/feedback',input).then(r=>r.data),
+  mine: () => api.get<{items:FeedbackItem[]}>('/feedback').then(r=>r.data),
+  publicReviews: () => api.get<{items:PublicReview[]}>('/feedback/public/reviews').then(r=>r.data),
+};
 export const notificationService = {
   list: (unread=false,cursor?:string) => api.get<CursorPage<AppNotification>>('/notifications',{params:{unread,cursor}}).then(r=>r.data),
   unreadCount: () => api.get<{count:number}>('/notifications/unread-count').then(r=>r.data),
@@ -84,4 +89,6 @@ export const adminService = {
   auditLogs: (params:Record<string,unknown>) => api.get<Page<AuditLog>>('/admin/audit-logs',{params}).then(r=>r.data),
   settings: () => api.get<AdminSettings>('/admin/settings').then(r=>r.data),
   updateSettings: (input:AdminSettings) => api.put<AdminSettings>('/admin/settings',input).then(r=>r.data),
+  feedback: (params:Record<string,unknown>) => api.get<Page<FeedbackItem>>('/admin/feedback',{params}).then(r=>r.data),
+  reviewFeedback: (id:string,input:{status:FeedbackStatus;adminResponse:string;featured:boolean}) => api.patch<FeedbackItem>(`/admin/feedback/${id}`,input).then(r=>r.data),
 };

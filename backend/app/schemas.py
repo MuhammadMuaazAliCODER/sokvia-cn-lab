@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 from app.models import AccountStatus, ConversationKind, UserRole
 
@@ -296,6 +296,29 @@ class CreateReportIn(ApiModel):
 class ReviewReportIn(ApiModel):
     status: str = Field(pattern=r"^(under_review|resolved|dismissed)$")
     note: str = Field(default="", max_length=2000)
+
+
+class CreateFeedbackIn(ApiModel):
+    kind: str = Field(pattern=r"^(review|issue|suggestion|other)$")
+    title: str = Field(min_length=3, max_length=120)
+    detail: str = Field(min_length=10, max_length=3000)
+    rating: int | None = Field(default=None, ge=1, le=5)
+    allow_public: bool = False
+    page_url: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def validate_rating(self) -> "CreateFeedbackIn":
+        if self.kind == "review" and self.rating is None:
+            raise ValueError("A star rating is required for reviews")
+        if self.kind != "review" and self.rating is not None:
+            raise ValueError("Ratings are only valid for reviews")
+        return self
+
+
+class ReviewFeedbackIn(ApiModel):
+    status: str = Field(pattern=r"^(new|reviewing|planned|resolved|closed)$")
+    admin_response: str = Field(default="", max_length=2000)
+    featured: bool | None = None
 
 
 class AdminSettingsIn(ApiModel):

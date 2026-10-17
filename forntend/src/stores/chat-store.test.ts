@@ -33,4 +33,18 @@ describe('chat store', () => {
     expect(useChatStore.getState().typing).toEqual({});
     expect(useChatStore.getState().presence['user-b'].online).toBe(false);
   });
+
+  it('reconciles online users from a connection snapshot', () => {
+    const store = useChatStore.getState();
+    store.setPresence('user-a', true);
+    store.setPresence('user-b', false, '2026-10-17T12:00:00Z');
+
+    store.setPresenceSnapshot(['user-b', 'user-c']);
+
+    expect(useChatStore.getState().presence).toMatchObject({
+      'user-a': { online: false },
+      'user-b': { online: true, lastSeen: '2026-10-17T12:00:00Z' },
+      'user-c': { online: true },
+    });
+  });
 });

@@ -1,10 +1,10 @@
 # Sokvia
 
-Sokvia now includes **Sokvia Control**, a server-authorized administration workspace
+Sokvia includes **Sokvia Control**, a server-authorized administration workspace
 with real MongoDB metrics, member lifecycle controls, group moderation, reports,
-audit logs, runtime-safe settings, and explicitly instance-scoped native network
-telemetry. Profile and group avatars share a browser-based 1:1 crop workflow that
-uploads only the generated 512×512 result.
+reviews and issue triage, audit logs, runtime-safe settings, and explicitly
+instance-scoped native network telemetry. Profile and group avatars share a
+browser-based 1:1 crop workflow that uploads only the generated 512×512 result.
 
 <p align="center">
   <img src="forntend/public/sokvia-favicon.png" width="112" alt="Sokvia logo" />
@@ -59,6 +59,8 @@ signaling.
 - Persistent, real-time messages with optimistic rendering and reconciliation
 - Server-accepted, delivered, and read states with honest receipt semantics
 - Presence, typing indicators, unread counts, date grouping, retries, and drafts
+- Persistent unread synchronization when private or group conversations are opened
+- Accessible desktop/mobile emoji picker with draft insertion and cursor preservation
 - Automatic WebSocket reconnection with exponential backoff and jitter
 - REST history recovery after disconnection or page refresh
 
@@ -87,6 +89,8 @@ signaling.
 - Responsive desktop, tablet, and mobile layouts
 - Dedicated Chats, Contacts, Calls, Groups, Profile, and Settings screens
 - Editable display name and profile picture
+- Persistent real-time notification inbox, unread counter, and user preferences
+- User reviews, issue reports, suggestions, and administrator response workflow
 - Protected Sokvia Control administration area
 - Loading, empty, error, retry, reconnecting, and unavailable states
 - Route-level code splitting, reduced-motion support, and keyboard focus treatment
@@ -275,7 +279,9 @@ backend configuration reference.
 | `/app/groups` | Authenticated | Authorized group conversations |
 | `/app/profile` | Authenticated | Name, avatar, account, logout |
 | `/app/settings` | Authenticated | Appearance, accessibility, privacy |
+| `/app/feedback` | Authenticated | Reviews, issues, suggestions, and response history |
 | `/admin` | Moderator/Admin | Sokvia Control overview |
+| `/admin/feedback` | Moderator/Admin | Review and issue triage |
 | `/admin/*` | Moderator/Admin | Members, groups, monitoring, reports, logs, settings |
 
 ## Networking model
@@ -327,7 +333,10 @@ session belonging to authorized recipients.
 | 11 | Media sharing and secure delivery | Core complete |
 | 12 | Real-time audio/video calling | Core implementation complete |
 | 13 | Real-time group chat and group management | Complete locally |
-| Current | Deployment and physical-device acceptance | Pending redeploy/manual validation |
+| 14 | Complete admin control and reusable image cropping | Complete locally |
+| 15 | Unread synchronization, SPA routing, emoji and mobile fixes | Complete locally |
+| 16 | Real-time notifications and final user experience | Complete locally |
+| Current | Deployment and physical-device acceptance | Live manual validation in progress |
 
 ## Current implementation status
 
@@ -344,16 +353,18 @@ session belonging to authorized recipients.
 - Persistent real-time group chat, roles, membership, settings, media, and history
 - Responsive Contacts, Calls, Groups, Profile, Settings, and navigation screens
 - Profile name/avatar updates and secure profile-based logout
-- Sokvia Control routing, overview metrics, activity chart, and unavailable states
+- Persistent notification inbox, unread counts, read/dismiss actions, and preferences
+- User reviews/issues/suggestions with staff triage, responses, and featured reviews
+- Sokvia Control metrics, member/group controls, monitoring, reports, audit, and settings
 
 ### Partially complete
 
 - Message actions: backend supports a reply reference, but complete reply/edit/delete UI
   and server operations remain.
-- Admin: overview and resource foundations exist; production-grade mutation tables,
-  drawers, report resolution, audit filtering, and operational settings remain.
 - Calls: core WebRTC and automated fake-device coverage exist; production TURN and
   physical cross-network/mobile quality testing remain deployment tasks.
+- Performance: the bounded local test completed without errors, but REST p95 reached
+  about 7.1 seconds at concurrency 20 and needs production capacity investigation.
 
 ## Testing
 
@@ -369,11 +380,12 @@ npm run test:e2e
 
 Latest verified in this workspace:
 
-- **19/19** Vitest tests passed
+- **26/26** Vitest tests passed across 13 test files
 - TypeScript strict typecheck passed
 - Vite production build passed
-- Four-user group creation/messaging/membership Playwright test passed
-- Calls, private messaging, media, and public-route Playwright regressions passed
+- **12 Playwright scenarios are green**: 10 passed in the complete run and the two
+  corrected scenarios passed in focused reruns
+- Group, notifications, calls, private messaging, media, and public-route coverage passed
 
 The browser suite uses an isolated backend, native TCP port, Vite port, and an
 `_e2e` MongoDB database. Setup/cleanup scripts refuse unsafe database names.
@@ -391,8 +403,25 @@ integration tests require network access to MongoDB Atlas and Cloudinary. A rest
 sandbox can block DNS even when the application and credentials are correct; such a
 run must be reported as blocked, never as passed.
 
-Latest backend result: **27/27 Pytest tests passed**, including native TCP, Atlas,
-Cloudinary, calls, group authorization, group media policy, and fan-out ordering.
+Latest backend result: **32/32 Pytest tests passed**, including native TCP, Atlas,
+Cloudinary, calls, groups, notifications, feedback/admin schemas, and fan-out ordering.
+
+### Bounded local load check
+
+The reusable load utility is `backend/scripts/local_load_test.py`. It refuses
+non-local API hosts, prompts for credentials without persisting them, and exercises
+authenticated REST plus WebSocket ticket/connect/ping behavior.
+
+Latest local result with two accounts:
+
+- 300 REST requests at concurrency 20: **300 succeeded, 0 errors**
+- REST latency: 684.6 ms p50, 7,062.1 ms p95, 9,080.4 ms maximum
+- 30 WebSocket ticket/connect/ping cycles at concurrency 10: **30 succeeded, 0 errors**
+- WebSocket latency: 690.9 ms p50, 1,202.7 ms p95, 1,648.4 ms maximum
+- Post-test readiness: MongoDB connected, indexes initialized, TCP server connected
+
+This is a bounded development check, not a production capacity certification. Never
+point the script at the public deployment without explicit infrastructure approval.
 
 ## Security model
 
@@ -462,9 +491,9 @@ transport health.
 
 ## Known limitations and roadmap
 
-1. Complete group creation, member management, ownership, role, and leave workflows.
-2. Add complete reply, edit, delete, search, cursor pagination, and unread-jump UI.
-3. Finish admin member mutations, moderation, audit, reports, and operational controls.
+1. Add complete reply, edit, delete, search, and unread-jump message workflows.
+2. Add long-conversation virtualization and expand cursor navigation controls.
+3. Investigate REST/Atlas latency observed during concurrent local requests.
 4. Configure production TURN and validate calls across real NAT/mobile networks.
 5. Run a final post-deployment acceptance matrix for auth, messaging, media, calling,
    profile updates, responsive layouts, and unauthorized access.

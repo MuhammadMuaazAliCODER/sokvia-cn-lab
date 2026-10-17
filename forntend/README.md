@@ -10,10 +10,10 @@ role-protected **Sokvia Control** administration experience.
 
 It uses REST for durable server state and the browser's native WebSocket API for
 real-time events and socket-mediated binary uploads. No Socket.IO client or fake
-administration data is used. Phase 14 replaces the former admin placeholders with
-functional server-backed views and adds one shared 1:1 image cropper for profile
-photos, new group icons, and group icon replacement. The browser generates a 512×512
-file and only that confirmed crop enters the authenticated upload workflow.
+administration data is used. The current experience includes functional server-backed
+admin views, notifications, reviews/issue reporting, unread synchronization, a
+desktop/mobile emoji picker, and a shared 1:1 image cropper. The browser generates a
+512×512 file and only that confirmed crop enters the authenticated upload workflow.
 
 - **Production:** [https://sokvia.vercel.app](https://sokvia.vercel.app)
 - **Local development:** `http://127.0.0.1:5173`
@@ -61,6 +61,8 @@ file and only that confirmed crop enters the authenticated upload workflow.
 - Media gallery, playback, downloads, and deletion-safe rendering
 - Audio/video calling layer that remains mounted across authenticated navigation
 - Contacts, call history, authorized groups, profile editing, and settings
+- Real-time notification inbox, unread counter, read/dismiss actions, and preferences
+- Reviews, issue reports, suggestions, response history, and public-review consent
 - Profile picture, display-name management, and secure logout
 
 ### Sokvia Control
@@ -68,8 +70,8 @@ file and only that confirmed crop enters the authenticated upload workflow.
 - Protected moderator/admin route tree
 - Responsive navigation and overview dashboard
 - Real backend metrics and Recharts visualization
-- Members, groups, monitoring, reports, audit logs, and settings resource surfaces
-- Honest schema-pending and unavailable states where backend mutations do not exist
+- Members, groups, monitoring, reports, feedback, audit logs, and settings workflows
+- Confirmation, loading, empty, error, and authorization states for admin mutations
 
 ## Technology stack
 
@@ -153,6 +155,8 @@ forntend/
 │   │   ├── calls/                  WebRTC manager, controller, overlay, history
 │   │   ├── profile/                Name/avatar/account/logout
 │   │   ├── settings/               Theme/accessibility/privacy state
+│   │   ├── notifications/          Inbox, unread badge, preferences
+│   │   ├── feedback/               Reviews, issues, suggestions, history
 │   │   ├── admin/                  Sokvia Control
 │   │   ├── landing/                Marketing page
 │   │   └── errors/                 Error experiences
@@ -253,6 +257,7 @@ secrets, SMTP credentials, JWT/OTP secrets, refresh tokens, or private TURN cred
 | `/app/groups` | Authorized group list | `/conversations` filtered by kind |
 | `/app/profile` | Profile editor and logout | `/users/me`, `/media` |
 | `/app/settings` | Appearance/accessibility/privacy | Browser preferences + support state |
+| `/app/feedback` | Reviews, issues, suggestions, responses | `/feedback` |
 
 Mobile navigation exposes Chats, Contacts, Calls, Groups, and You. Logout lives in
 Profile so it remains available without occupying a permanent bottom-navigation slot.
@@ -266,6 +271,7 @@ Profile so it remains available without occupying a permanent bottom-navigation 
 | `/admin/groups` | Group-management surface |
 | `/admin/monitoring` | TCP/network monitoring surface |
 | `/admin/reports` | Moderation reports surface |
+| `/admin/feedback` | Review and issue triage |
 | `/admin/audit-logs` | Administrative audit surface |
 | `/admin/settings` | Operational settings surface |
 
@@ -292,6 +298,7 @@ refresh storm.
 - New messages render optimistically with a unique client ID.
 - Server acceptance reconciles the optimistic entry instead of appending a duplicate.
 - Failed sends remain visible with explicit retry.
+- The emoji picker inserts at the active cursor and preserves the conversation draft.
 - Typing events stop after inactivity.
 - Incoming messages update conversation preview/unread state without full-list flicker.
 - History and live events merge by stable message/client identity.
@@ -316,8 +323,17 @@ recorded conversation and participant.
   media endpoint, and immediately reflected in app navigation.
 - Account username, email, role, profile settings, and secure logout are visible.
 - Theme selection persists in browser storage; reduced motion follows system settings.
-- Unsupported notification controls are described honestly rather than rendered as
-  fake working switches.
+- Notification preferences are persisted through the backend and exposed on Settings.
+
+### Notifications and feedback
+
+- The global notification center loads a cursor-based inbox and persistent unread count.
+- WebSocket events add/update/dismiss notifications without requiring a page refresh.
+- Users can mark one/all items read, dismiss items, clear read items, and manage preferences.
+- Users can submit reviews, issues, suggestions, or other feedback and track responses.
+- Reviews require a rating; public display is opt-in and still requires staff approval.
+- Authorized staff can search/filter the queue, assign a status, respond, and feature
+  only consent-approved reviews. Administrator actions are audit logged.
 
 ### Groups
 
@@ -488,9 +504,10 @@ Current coverage includes:
 - WebSocket reconnection/behavior
 - WebRTC manager behavior
 - Media validation and successful pending-queue cleanup
+- Emoji insertion and notification-center behavior
 - Environment URL configuration
 
-Latest verified result: **9 test files, 19 tests passed**.
+Latest verified result: **13 test files, 26 tests passed**.
 
 ### Typecheck and build
 
@@ -507,14 +524,15 @@ Both passed in the latest local verification.
 npm run test:e2e
 ```
 
-Playwright specifications cover public/auth flows, private messaging, media sharing,
-and calling. The harness starts an isolated API on `8010`, native TCP on `8767`, and
-Vite on `5274`, then uses a guarded MongoDB database ending in `_e2e`.
+Playwright specifications cover public/auth flows, private messaging, groups,
+notifications, media sharing, and calling. The harness starts an isolated API on
+`8010`, native TCP on `8767`, and Vite on `5274`, then uses a guarded MongoDB database
+ending in `_e2e`.
 
-The latest explicitly executed result was the real two-browser private-messaging flow:
-**1 passed**. It verified bidirectional WebSocket/TCP messaging, persistence, refresh,
-and duplicate prevention. Media/calling suites require their external services and
-browser fake-device configuration and must be reported separately when run.
+Latest verified state: **all 12 scenarios are green**. Ten passed in the complete run;
+the group and notification scenarios were corrected and passed in focused reruns.
+The suite verifies real WebSocket/TCP messaging, persistence, refresh, receipts,
+group workflows, notifications, media, and browser call behavior.
 
 ## Production build and deployment
 
@@ -555,18 +573,18 @@ the actual mobile viewport.
 - Direct messaging and realtime state
 - Socket media and voice notes
 - Core WebRTC calling surfaces
-- Contacts, call history, profile editor, settings, and group listing
-- Sokvia Control overview and protected resource routes
+- Contacts, call history, profile editor, settings, and complete group workflows
+- Persistent notifications, unread synchronization, preferences, reviews, and issues
+- Sokvia Control resources, authorized mutations, feedback triage, and monitoring
 - Responsive navigation and latest UI polish
 - Upload queue clears after confirmed successful transfer
+- Desktop/mobile emoji picker and direct-route SPA fallback
 
 ### Remaining
 
-- Full group creation/membership/ownership/settings workflow
 - Reply/edit/delete message UI and server mutations
-- Cursor controls, message search, and unread jump
-- Complete emoji picker
-- Advanced admin tables, drawers, mutations, reports, audit logs, and settings
+- Message search, unread jump, and long-history virtualization
+- REST/Atlas performance investigation after elevated concurrent p95 latency
 - Production TURN and physical cross-network device testing
 - Final Vercel redeployment and post-deployment acceptance for the newest changes
 

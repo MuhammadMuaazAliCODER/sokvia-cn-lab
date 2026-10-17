@@ -8,10 +8,12 @@ It is designed to make the networking architecture visible and demonstrable:
 FastAPI handles HTTP concerns, while a real Python `socket` server owns real-time
 routing over a bounded, length-prefixed protocol.
 
-Phase 14 completes `/api/v1/admin` with MongoDB-backed metrics, paginated member and
-group management, reports, server-authored audit logs, runtime-safe settings, and
-instance-labeled TCP/WebSocket telemetry. Sensitive account actions revoke refresh
-sessions and close live transports. The complete authorization contract is in
+The current backend completes `/api/v1/admin` with MongoDB-backed metrics, paginated
+member and group management, reports, reviews/issue triage, server-authored audit
+logs, runtime-safe settings, and instance-labeled TCP/WebSocket telemetry. It also
+provides persistent real-time notifications and user feedback workflows. Sensitive
+account actions revoke refresh sessions and close live transports. The complete
+authorization contract is in
 [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md).
 
 ## Contents
@@ -49,7 +51,9 @@ The backend provides:
 - SMTP email delivery
 - Authenticated Cloudinary upload and backend-authorized delivery
 - Call configuration and call history
-- Protected Sokvia Control data endpoints
+- Persistent notifications, unread state, dismissal, and preferences
+- User reviews, issue reports, suggestions, public consent, and staff responses
+- Protected Sokvia Control data and mutation endpoints
 - Health, readiness, diagnostics, migrations, and test-fixture tooling
 
 ## Architecture
@@ -101,7 +105,7 @@ flowchart TB
 | Email | SMTP with STARTTLS support |
 | Media provider | Cloudinary Python SDK |
 | Upload parsing | python-multipart |
-| Tests | Pytest and HTTPX2 |
+| Tests | Pytest and HTTPX |
 | Static analysis | Ruff |
 
 Python **3.12 or newer** is required.
@@ -123,7 +127,9 @@ backend/
 │   │   ├── groups.py             Group metadata, membership, roles, permissions
 │   │   ├── media.py              Profile upload, grants, proxy, gallery, delete
 │   │   ├── calls.py              ICE configuration and call history
-│   │   └── admin.py              Sokvia Control data
+│   │   ├── notifications.py      Inbox, unread state, and preferences
+│   │   ├── feedback.py           Reviews, issues, suggestions, staff triage
+│   │   └── admin.py              Sokvia Control data and mutations
 │   ├── services/
 │   │   ├── email.py              SMTP templates and delivery
 │   │   ├── media.py              Validation and Cloudinary operations
@@ -265,6 +271,9 @@ Startup initializes indexes for these collections:
 | `admin_audit_logs` | Administrative action records |
 | `system_events` | Operational events |
 | `system_settings` | Supported operational settings |
+| `notifications` | Persistent user notification inbox |
+| `notification_preferences` | Per-user notification choices |
+| `feedback` | Reviews, issues, suggestions, responses, and public consent |
 
 Important indexes include unique usernames/emails, unique direct-conversation keys,
 unique `(sender_id, client_id)` messages, unique receipts, media lookup indexes, call
@@ -333,9 +342,24 @@ out of browser code.
 | `GET` | `/admin/overview` | Real backend metrics |
 | `GET` | `/admin/users` | Member data for authorized roles |
 | `GET` | `/admin/monitoring` | Network health/metrics |
+| `GET/PATCH` | `/admin/groups[/{id}]` | Group moderation and detail |
+| `GET/PATCH` | `/admin/reports[/{id}]` | Report queue and resolution |
+| `GET` | `/admin/audit-logs` | Paginated administrative actions |
+| `GET/PUT` | `/admin/settings` | Supported operational controls |
 
-Admin groups, reports, audit logs, and settings currently return explicit
-schema-pending/unavailable data rather than fabricated success.
+### Notifications and feedback
+
+| Method | Endpoint | Result |
+|---|---|---|
+| `GET` | `/notifications` | Cursor-based current-user inbox |
+| `GET` | `/notifications/unread-count` | Persistent unread count |
+| `PATCH` | `/notifications/{id}/read` | Mark one owned notification read |
+| `POST` | `/notifications/read-all` | Mark the current inbox read |
+| `DELETE` | `/notifications/{id}` | Dismiss one owned notification |
+| `GET/PUT` | `/notifications/preferences` | Read/update user preferences |
+| `POST/GET` | `/feedback` | Submit/list the current user's feedback |
+| `GET` | `/feedback/public/reviews` | Consent-approved featured reviews |
+| `GET/PATCH` | `/admin/feedback[/{id}]` | Staff queue, status, response, featuring |
 
 ## WebSocket and TCP protocol
 
@@ -346,7 +370,8 @@ schema-pending/unavailable data rather than fabricated success.
 3. Browser opens `/ws?ticket=...`.
 4. Gateway atomically consumes the ticket.
 5. Gateway connects to the native TCP listener and authenticates with a short JWT.
-6. TCP server returns readiness; gateway emits `connection.ready` to the browser.
+6. TCP server returns readiness and the online-user snapshot; the gateway emits
+   `connection.ready` to the browser.
 
 ### Frame format
 
@@ -449,6 +474,7 @@ python scripts/create_admin.py \
 | `create_admin.py` | Create an initial administrator |
 | `mongodb_diagnostic.py` | Safe Atlas connectivity/index diagnostic |
 | `production_websocket_diagnostic.py` | Verify deployed ticket, WS readiness, ping/pong |
+| `local_load_test.py` | Local-only concurrent REST and WebSocket load check |
 | `manage_e2e_data.py` | Guarded E2E seed and cleanup |
 | `migrate_sqlite_to_mongodb.py` | Legacy data migration |
 | `migrate_direct_conversation_keys.py` | Safe direct-key migration |
@@ -485,11 +511,30 @@ External integration tests need real network access and configured credentials. 
 sandbox blocks DNS to Atlas or Cloudinary, report the suite as blocked. Do not convert
 external failure into fake success or silently enable mocks.
 
-Latest local verification for the current changes: Ruff and Python compilation passed,
-and **27/27 Pytest tests passed**. Playwright completed real call, group, private
+Latest local verification for the current changes: Ruff passed and **32/32 Pytest
+tests passed**. Playwright coverage completed call, group, notification, private
 messaging, media, and public flows through FastAPI, WebSocket, native TCP, MongoDB,
 and Cloudinary. External provider latency can still make a combined browser run
-flaky; isolated data is always cleaned through the guarded E2E scripts.
+slower; isolated data is always cleaned through the guarded E2E scripts.
+
+The latest bounded local load run authenticated two accounts and completed 300 REST
+requests at concurrency 20 plus 30 WebSocket ticket/connect/ping cycles at concurrency
+10 with zero errors. REST latency was 684.6 ms p50 and 7,062.1 ms p95; WebSocket
+latency was 690.9 ms p50 and 1,202.7 ms p95. The elevated REST tail latency requires
+capacity/Atlas investigation before production-scale claims.
+
+Run the same bounded check against a locally running backend:
+
+```bash
+python scripts/local_load_test.py \
+  --users first_test_user second_test_user \
+  --requests 300 --concurrency 20 \
+  --ws-connections 30 --ws-concurrency 10
+```
+
+The script prompts securely for the shared test password, does not store it, and
+rejects non-local API hostnames. Use dedicated test accounts and never paste account
+credentials into source files, shell history, or documentation.
 
 ## Deployment
 
@@ -533,13 +578,14 @@ platform behavior must be verified explicitly after every real-time deployment.
 
 ## Current status
 
-Complete: authentication, direct messaging, TCP routing, WebSocket gateway, presence,
-typing, receipts, reconnect recovery, media transfers, secure delivery, voice notes,
-call signaling/history, profile updates, health, and core admin data.
+Complete: authentication, direct and group messaging, TCP routing, WebSocket gateway,
+presence, typing, receipts, reconnect recovery, media transfers, secure delivery,
+voice notes, call signaling/history, notifications, feedback/reviews, profile updates,
+health, and role-authorized admin resources/mutations.
 
-Remaining: full group lifecycle, edit/delete message operations, advanced admin
-mutations/reports/audit/settings, production TURN, physical cross-network call testing,
-and the final post-deployment acceptance pass for the newest local changes.
+Remaining: edit/delete message operations, further REST/Atlas performance tuning,
+production TURN, physical cross-network call testing, and the final post-deployment
+acceptance pass for the newest local changes.
 
 For protocol-level detail, start with:
 

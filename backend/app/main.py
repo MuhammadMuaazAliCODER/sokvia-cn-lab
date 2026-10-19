@@ -28,6 +28,8 @@ from app.routers import (
 )
 from app.tcp_server import FILE_CHUNK_MAGIC, MAX_FRAME, tcp_server
 
+import utils.transport
+import utils.session
 logger = logging.getLogger("sokvia.dependencies")
 
 
